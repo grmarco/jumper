@@ -6,6 +6,28 @@ Interfaz para el algoritmo de escansión de poesía española sin silabación en
 
 Está disponible para Windows y Linux en la Sección "Releases".
 
+## Web App
+
+Se ha añadido una interfaz web moderna basada en Flask y Tailwind CSS. Para ejecutarla:
+
+1. (Opcional) Crear y activar un entorno virtual:
+   ```bash
+   python3 -m venv venv
+   source venv/bin/activate  # En Linux/macOS
+   # o
+   venv\Scripts\activate     # En Windows
+   ```
+2. Instalar dependencias:
+   ```bash
+   pip install -r requirements.txt
+   ```
+3. Ejecutar el servidor:
+   ```bash
+   python3 run_web.py
+   ```
+
+El navegador se abrirá automáticamente en `http://localhost:5000`.
+
 
 Este código se enmarca dentro de las investigaciones del grupo Research Group in Natural Language Processing and Information Retrieval at UNED (Spanish Open Distance University) https://sites.google.com/view/nlp-uned/home
 

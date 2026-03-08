@@ -110,9 +110,9 @@ def normalizar_qu_gu(palabra):
         Returns:
             str: palabra sin el digrafo
     """
-    quitar = [('qu', 'q'), ('gue', 'ge'), ('gui', 'gi')]
-    for q in quitar:
-        palabra = palabra.replace(q[0], q[1])
+    import re
+    # Remove silent 'u' after 'q' or 'g' when followed by 'e, i, é, í'
+    palabra = re.sub(r'([qg])u([eiéí])', r'\1\2', palabra)
     return palabra
 
 
@@ -706,4 +706,68 @@ def escandir_texto(texto):
         Returns:
             list: una lista con el análisis métrico de todos los versos
     """
-    return escandir_lista_versos(texto.split('\n'))
+    analisis = escandir_lista_versos(texto.split('\n'))
+    
+    # Añadir detección de rimas
+    rimas = []
+    for v in analisis:
+        verso_original = v[0]
+        palabras = normalizar(verso_original).split()
+        if palabras:
+            palabra_final = palabras[-1]
+            rimas.append(extraer_rima(palabra_final))
+        else:
+            rimas.append("")
+            
+    # Extraer rimas asonantes (solo vocales) para la etiqueta visual
+    etiquetas_rima = []
+    for i, rima in enumerate(rimas):
+        if not rima:
+            etiquetas_rima.append("-")
+            continue
+        
+        # Primero quitamos las 'u' mudas tras 'q' y 'g' para el patrón vocálico
+        import re
+        rima_fonetica = re.sub(r'([qg])u([eiéí])', r'\1\2', rima)
+        
+        # Extraer solo las vocales
+        vocales_rima = [c for c in rima_fonetica if c in vocales]
+        
+        # Acentuar la primera vocal (que es la tónica de la rima por definición)
+        if vocales_rima:
+            primera = vocales_rima[0]
+            # Si ya tiene tilde la dejamos, si no, se la ponemos
+            if primera in vocales_no_acentuadas:
+                vocales_rima[0] = de_no_a_si_acentuadas[primera]
+                
+        etiquetas_rima.append("-".join(vocales_rima))
+        
+    # Combinar rima con el análisis existente
+    for i, v in enumerate(analisis):
+        v.append(rimas[i])          # Índice 7: Sonido de la rima completo
+        v.append(etiquetas_rima[i]) # Índice 8: Esquema vocálico (e-a, a-ua...)
+        
+    return analisis
+
+def extraer_rima(palabra):
+    """Extrae el sonido de la rima de una palabra a partir de la última vocal acentuada.
+    """
+    palabra = normalizar(palabra)
+    if not palabra: return ""
+    
+    silabas, acento, factor = palabra_silabas_acentos(palabra)
+    
+    # Marcamos las 'u' mudas para NO contarlas como vocales
+    import re
+    palabra_temp = re.sub(r'([qg])u([eiéí])', r'\1_\2', palabra)
+    
+    # Encontrar la posición del carácter de la vocal acentuada
+    vocal_count = 0
+    for i, c in enumerate(palabra_temp):
+        if c in vocales:
+            vocal_count += 1
+            if vocal_count == acento:
+                # Si la rima es un sonido agudo con u muda (ej: quí), devolvemos solo la í
+                # de lo contrario, devolvemos a partir de la vocal acentuada
+                return palabra[i:]
+    return ""

@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Jumper Web: Analizador de Métrica</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap');
+        body { font-family: 'Inter', sans-serif; }
+        .mono { font-family: 'JetBrains Mono', monospace; }
+    </style>
+</head>
+<body class="bg-slate-50 min-h-screen text-slate-800">
+    <div class="max-w-7xl mx-auto px-4 py-8">
+        <header class="mb-8 flex justify-between items-start">
+            <div>
+                <h1 class="text-3xl font-bold text-slate-900 mb-2">Jumper Web</h1>
+                <p class="text-slate-600">Analizador automático de métrica y acentuación en tiempo real.</p>
+                <p class="text-xs text-slate-400 mt-1">Algoritmo por: <span class="font-medium">Guillermo Marco Remón y Julio Gonzalo</span></p>
+            </div>
+            <a href="http://arxiv.org/abs/2012.12799" target="_blank" class="text-xs bg-white border border-slate-200 px-3 py-2 rounded-lg hover:bg-slate-50 transition-colors flex items-center gap-2 shadow-sm text-blue-600 font-medium">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5s3.332.477 4.5 1.253v13C19.832 18.477 18.246 18 16.5 18c-1.746 0-3.332.477-4.5 1.253" />
+                </svg>
+                Leer Paper Original
+            </a>
+        </header>
+
+        <!-- Instructions, Legend and Metrics -->
+        <div class="mb-8 grid grid-cols-1 md:grid-cols-3 gap-4 text-sm">
+            <div class="bg-blue-50 border border-blue-100 p-4 rounded-xl">
+                <h3 class="font-bold text-blue-800 mb-2">Instrucciones de uso</h3>
+                <ul class="list-disc list-inside text-blue-700 space-y-1">
+                    <li>Escribe o pega tu poema en el cuadro de texto.</li>
+                    <li>El análisis se actualiza automáticamente al dejar de escribir.</li>
+                    <li>Puedes forzar una métrica (ej: 11) en el cuadro de "Tendencia".</li>
+                </ul>
+            </div>
+            <div class="bg-slate-100 border border-slate-200 p-4 rounded-xl">
+                <h3 class="font-bold text-slate-800 mb-2">Leyenda de colores y símbolos</h3>
+                <div class="grid grid-cols-1 gap-2">
+                    <div class="flex items-center gap-2 text-[12px]"><span class="w-3 h-3 rounded-full bg-green-600 shrink-0"></span> <span class="text-slate-700 font-medium whitespace-nowrap">Verde:</span> <span class="text-slate-500">Métrica coincide con tendencia y ritmo perfecto.</span></div>
+                    <div class="flex items-center gap-2 text-[12px]"><span class="w-3 h-3 rounded-full bg-slate-900 shrink-0"></span> <span class="text-slate-700 font-medium whitespace-nowrap">Negro:</span> <span class="text-slate-500">Métrica coincide con tendencia, pero tiene acentos extrarrítmicos.</span></div>
+                    <div class="flex items-center gap-2 text-[12px]"><span class="w-3 h-3 rounded-full bg-red-600 shrink-0"></span> <span class="text-slate-700 font-medium whitespace-nowrap">Rojo:</span> <span class="text-slate-500">La métrica del verso no coincide con la tendencia del poema.</span></div>
+                    <div class="flex items-center gap-2 text-[12px]"><span class="text-slate-400 font-mono text-[10px] shrink-0">gris</span> <span class="text-slate-700 font-medium whitespace-nowrap">Texto gris:</span> <span class="text-slate-500">Escansión interna (sinalefas e hiatos marcados).</span></div>
+                </div>
+            </div>
+            <div class="bg-emerald-50 border border-emerald-100 p-4 rounded-xl">
+                <h3 class="font-bold text-emerald-800 mb-2">Sobre las métricas</h3>
+                <div class="space-y-2 text-emerald-700 text-[12px]">
+                    <p><span class="font-bold">Columna %:</span> Muestra la precisión de los acentos de cada verso individual comparado con los patrones rítmicos ideales.</p>
+                    <p><span class="font-bold">Precisión (Global):</span> Mide cuánto se ajustan los acentos del verso a los patrones rítmicos ideales. 100% indica un ritmo "puro".</p>
+                    <p><span class="font-bold">Regularidad:</span> Mide qué tan consistente es el número de sílabas de las líneas en comparación con la tendencia versal.</p>
+                </div>
+            </div>
+        </div>
+
+        <!-- Input Section (Full Width Above) -->
+        <div class="mb-8 space-y-4">
+            <div class="bg-white p-6 rounded-xl shadow-sm border border-slate-200">
+                <div class="flex flex-col md:flex-row gap-4 items-start md:items-center mb-4">
+                    <div class="flex-1 w-full">
+                        <label class="block text-sm font-semibold text-slate-700 mb-1">Poema</label>
+                        <textarea id="poemInput" 
+                                  class="w-full h-40 p-4 bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all mono text-sm resize-none"
+                                  placeholder="Escribe o pega tu poema aquí..."></textarea>
+                    </div>
+                    <div class="w-full md:w-64">
+                        <label class="block text-sm font-semibold text-slate-700 mb-1">Tendencia Versal</label>
+                        <input type="text" id="trendInput" 
+                               class="w-full px-4 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all mono text-sm"
+                               placeholder="Auto: (detectado automáticamente)">
+                        <p class="mt-1 text-[10px] text-slate-500 italic">Ej: 11, 7 o dejar en blanco.</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Analysis Section (Full Width Below) -->
+        <div class="space-y-6">
+            <div class="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
+                <div class="px-6 py-4 border-b border-slate-200 bg-slate-50 flex flex-col md:flex-row justify-between items-center gap-4">
+                    <div class="flex items-center gap-4">
+                        <h2 class="font-semibold text-slate-700">Análisis Métrico</h2>
+                        <button id="downloadCsv" class="text-xs bg-white border border-slate-200 px-3 py-1 rounded-md hover:bg-slate-50 transition-colors flex items-center gap-1 shadow-sm font-medium">
+                            <svg xmlns="http://www.w3.org/2000/svg" class="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+                            </svg>
+                            Descargar CSV
+                        </button>
+                    </div>
+                    <div id="statusInfo" class="text-sm font-medium text-slate-600 bg-white px-4 py-1 rounded-full border border-slate-100"></div>
+                </div>
+                
+                <div class="overflow-x-auto">
+                    <table class="w-full text-left border-collapse min-w-[800px]">
+                        <thead class="bg-slate-50 sticky top-0 z-10">
+                            <tr>
+                                <th class="px-6 py-3 text-xs font-bold text-slate-500 uppercase tracking-wider border-b border-slate-200 w-12 text-center">N</th>
+                                <th class="px-6 py-3 text-xs font-bold text-slate-500 uppercase tracking-wider border-b border-slate-200">Verso / Escansión</th>
+                                <th class="px-6 py-3 text-xs font-bold text-slate-500 uppercase tracking-wider border-b border-slate-200 w-20 text-center">Síl.</th>
+                                <th class="px-6 py-3 text-xs font-bold text-slate-500 uppercase tracking-wider border-b border-slate-200 w-24">Rima</th>
+                                <th class="px-6 py-3 text-xs font-bold text-slate-500 uppercase tracking-wider border-b border-slate-200 w-32">Acentos</th>
+                                <th class="px-6 py-3 text-xs font-bold text-slate-500 uppercase tracking-wider border-b border-slate-200">Tipo de Verso</th>
+                                <th class="px-6 py-3 text-xs font-bold text-slate-500 uppercase tracking-wider border-b border-slate-200 w-20 text-right">%</th>
+                            </tr>
+                        </thead>
+                        <tbody id="resultsBody" class="divide-y divide-slate-100 mono text-sm">
+                            <!-- Results will be injected here -->
+                            <tr>
+                                <td colspan="7" class="px-6 py-12 text-center text-slate-400 italic">
+                                    Introduce un poema para ver el análisis.
+                                </td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+        
+        <footer class="mt-12 pt-8 border-t border-slate-200 text-center text-slate-500 text-sm">
+            <p>Jumper Web &copy; 2026 - Basado en el motor de métrica de Guillermo Marco Remón.</p>
+        </footer>
+    </div>
+
+    <script>
+        const poemInput = document.getElementById('poemInput');
+        const trendInput = document.getElementById('trendInput');
+        const resultsBody = document.getElementById('resultsBody');
+        const statusInfo = document.getElementById('statusInfo');
+        const downloadCsv = document.getElementById('downloadCsv');
+        
+        let debounceTimer;
+        let lastAnalysisData = null;
+
+        function analyze() {
+            const text = poemInput.value.trim();
+            const trend = trendInput.value.trim();
+
+            if (!text) {
+                resultsBody.innerHTML = '<tr><td colspan="7" class="px-6 py-12 text-center text-slate-400 italic">Introduce un poema para ver el análisis.</td></tr>';
+                statusInfo.textContent = '';
+                lastAnalysisData = null;
+                return;
+            }
+
+            fetch('/analyze', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ text, trend })
+            })
+            .then(response => response.json())
+            .then(data => {
+                if (data.error) {
+                    console.error('Error:', data.error);
+                    return;
+                }
+
+                lastAnalysisData = data;
+
+                // Update trend input if it was automatic
+                if (!trend || trend.startsWith('Auto:')) {
+                    trendInput.value = 'Auto: ' + data.tendencia.join(', ');
+                }
+
+                // Update Status
+                statusInfo.textContent = `Precisión: ${data.calidad}% | Regularidad: ${data.regularidad}%`;
+
+                // Update Table
+                resultsBody.innerHTML = data.results.map(row => `
+                    <tr class="hover:bg-slate-50 transition-colors">
+                        <td class="px-6 py-4 text-slate-400 border-b border-slate-100 text-center">${row.n}</td>
+                        <td class="px-6 py-4 border-b border-slate-100 ${row.color_class}">
+                            <div class="font-medium">${row.verse}</div>
+                            <div class="text-[11px] text-slate-400 font-normal mt-0.5">${row.analyzed}</div>
+                        </td>
+                        <td class="px-6 py-4 border-b border-slate-100 font-bold text-center text-slate-700">${row.syllables}</td>
+                        <td class="px-6 py-4 border-b border-slate-100">
+                            <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-bold bg-slate-100 text-slate-600 border border-slate-200">${row.rhyme_label}</span>
+                            <span class="text-[11px] text-slate-400 ml-1">-${row.rhyme_sound}</span>
+                        </td>
+                        <td class="px-6 py-4 border-b border-slate-100 text-xs text-slate-600">${row.accents}</td>
+                        <td class="px-6 py-4 border-b border-slate-100 text-xs text-slate-500 italic">${row.type}</td>
+                        <td class="px-6 py-4 border-b border-slate-100 text-right font-bold ${row.ratio === 100 ? 'text-green-600' : 'text-slate-400'}">${row.ratio}%</td>
+                    </tr>
+                `).join('');
+            })
+            .catch(err => console.error('Fetch error:', err));
+        }
+
+        function downloadAsCsv() {
+            if (!lastAnalysisData || !lastAnalysisData.results.length) return;
+
+            const headers = ['N', 'Verso', 'Escansión', 'Síl.', 'Rima', 'Acentos', 'Tipo', 'Ratio %'];
+            const rows = lastAnalysisData.results.map(r => [
+                r.n,
+                `"${r.verse.replace(/"/g, '""')}"`,
+                `"${r.analyzed.replace(/"/g, '""')}"`,
+                r.syllables,
+                `${r.rhyme_label} (-${r.rhyme_sound})`,
+                `"${r.accents.replace(/"/g, '""')}"`,
+                `"${r.type.replace(/"/g, '""')}"`,
+                r.ratio
+            ]);
+
+            const csvContent = [headers, ...rows].map(e => e.join(",")).join("\n");
+            const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement("a");
+            link.setAttribute("href", url);
+            link.setAttribute("download", "analisis_jumper.csv");
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+        }
+
+        poemInput.addEventListener('input', () => {
+            clearTimeout(debounceTimer);
+            debounceTimer = setTimeout(analyze, 300);
+        });
+
+        trendInput.addEventListener('input', () => {
+            clearTimeout(debounceTimer);
+            debounceTimer = setTimeout(analyze, 500);
+        });
+
+        downloadCsv.addEventListener('click', downloadAsCsv);
+    </script>
+</body>
+</html>
