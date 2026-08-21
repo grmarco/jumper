@@ -27,6 +27,9 @@ jumper.escandir_verso('Cuando la alegre y dulce primavera')
 
 jumper.escandir_texto(poema)        # el poema entero
 jumper.escandir_verso(verso)        # un verso suelto, sin contexto
+
+jumper.rima_de('tierra')            # ('erra', 'ea')  consonante y asonante
+jumper.rima_del_poema(versos)       # ('ABBAABBACDCDCD', [...])
 ```
 
 `escandir_texto` decide solo cómo tratar el contexto: si el poema es
@@ -37,6 +40,41 @@ por sus propios méritos.
 `escandir_verso` analiza un verso **aislado**, eligiendo su lectura más
 probable. Prescindir por completo del contexto cuesta unas tres décimas en
 corpus de metro fijo y **gana** medio punto en los polimétricos.
+
+## Análisis de rima
+
+`rima_de(palabra)` da su rima **consonante** —la secuencia de fonemas desde la
+vocal tónica— y su **asonante** —sólo las vocales de esa secuencia—. La rima es
+fonética, no ortográfica: se neutralizan b/v, la h muda, la u muda de qu/gu, y
+ll/y por yeísmo (opcional, `YEISMO`). El núcleo del diptongo es el que cuenta,
+de modo que *tierra* rima con *guerra*; y en un adverbio en `-mente` la rima la
+manda siempre la terminación, aunque la base lleve tilde.
+
+`rima_del_poema(versos)` da el esquema. Agrupa por consonancia y después por
+asonancia, reconoce la forma estrófica —soneto, romance, cuartetos, terceto
+encadenado, pareados— y deja que **la forma complete los versos sueltos que
+reclama**: en un soneto ABBA ABBA, un verso que sólo asuena con el grupo B
+pertenece a B porque la forma lo exige. Mayúscula para la rima consonante,
+minúscula para la asonante, `-` para el verso sin pareja.
+
+### Resultados
+
+Sobre la antología anotada por Antonio Carvajal, 73 obras con esquema completo:
+
+| | esquema exacto | etiquetas por verso |
+|---|---|---|
+| Rantanplan 0.7.1 | 0.466 | 0.6090 |
+| **Jumper** | **0.712** | **0.8355** |
+
+Y sobre los **692 sonetos de ADSO** —que no traen anotación de rima, pero cuya
+forma se conoce, y que no intervinieron en ninguna decisión del módulo—:
+
+| | cuartetos | tercetos | soneto completo |
+|---|---|---|---|
+| **Jumper** | **0.980** | **0.981** | **0.961** |
+
+Recuperar el 96 % de la forma en un corpus de otra época que no se usó para
+ajustar nada es la evidencia de que el módulo generaliza.
 
 ## Novedades de esta versión
 

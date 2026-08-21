@@ -1,5 +1,6 @@
 import math
 import itertools
+import re
 import os
 
 # ---------------------------------------------------------------------------
@@ -27,6 +28,11 @@ try:
     import patrones as _patrones
 except ImportError:
     _patrones = None
+
+try:
+    import rima as _rima
+except ImportError:
+    _rima = None
 
 MODELO_PATRONES = None
 _AQUI = os.path.dirname(os.path.abspath(__file__))
@@ -56,7 +62,8 @@ def _cargar_por_defecto():
 # Pesos del desambiguador: log-odds de P(licencia | contexto) medidos sobre una
 # partición de desarrollo (ver estimar_pesos.py). No son parámetros ajustados.
 PESOS = {}
-PESO_LICENCIAS = 1.0   # 1.0 = combinación pura de log-probabilidades
+PESO_LICENCIAS = 1.0     # 1.0 = combinación pura de log-probabilidades
+ENCOGE_FACTORES = 0.8    # atempera la suma de factores no independientes
 
 
 def cargar_pesos(ruta):
@@ -104,6 +111,56 @@ def _api():
     return _API
 
 
+_API_RIMA = None
+
+
+def _api_rima():
+    """Vista del módulo para `rima`, que se carga por ruta y no está en sys.modules."""
+    global _API_RIMA
+    if _API_RIMA is None:
+        import types
+        _API_RIMA = types.SimpleNamespace(
+            dieresis=dieresis, diptongos=diptongos, vocales=vocales,
+            normalizar_qu_gu=normalizar_qu_gu,
+            palabra_silabas_acentos=palabra_silabas_acentos,
+            quitar_puntuacion=quitar_puntuacion)
+    return _API_RIMA
+
+
+def rima_de(palabra):
+    """Rima consonante y asonante de una palabra.
+
+        Args:
+            palabra (str): la palabra, tal cual
+        Returns:
+            tuple: (rima consonante, rima asonante). La consonante es la
+            secuencia de fonemas desde la vocal tónica; la asonante, sólo sus
+            vocales. *tierra* da ('erra', 'ea').
+    """
+    if _rima is None:
+        return '', ''
+    return _rima.rima_de_palabra(_api_rima(), palabra)
+
+
+def rima_del_poema(versos, medidas=None):
+    """Esquema de rima de un poema.
+
+    Agrupa por rima consonante y después por asonante, reconoce la forma
+    estrófica —soneto, romance, cuartetos, terceto encadenado, pareados— y deja
+    que la forma complete los versos sueltos que reclama. Mayúscula para la rima
+    consonante y minúscula para la asonante; '-' para el verso sin pareja.
+
+        Args:
+            versos (list of str): los versos del poema
+            medidas (list of int): sus medidas, opcionales
+        Returns:
+            tuple: (esquema como cadena, detalle de la rima de cada verso)
+    """
+    if _rima is None:
+        return '', []
+    return _rima.esquema_de_rima(_api_rima(), versos, medidas)
+
+
 def log_odds_licencias(cand, verso):
     """Suma de los log-odds de las licencias que usa el candidato.
 
@@ -115,9 +172,13 @@ def log_odds_licencias(cand, verso):
     total = 0.0
     for tipo, factores in _rasgos.licencias_del_candidato(_api(), cand, verso):
         base = PESOS.get(tipo + '|BASE', 0.0)
-        # log-odds de la licencia en su contexto, como la base del tipo más lo
-        # que aporta cada factor por encima de ella (independencia condicional)
-        total += base + sum(PESOS.get(tipo + '|' + f, base) - base for f in factores)
+        # log-odds de la licencia en su contexto: la base del tipo más lo que
+        # aporta cada factor por encima de ella. Los factores NO son
+        # independientes, así que sumar sus desviaciones sobrepasa: ENCOGE_FACTORES
+        # las atempera. Sin ello, tres factores empujando a la vez llegan a hacer
+        # una diéresis más barata que una dialefa, contra lo que dicen las bases.
+        total += base + ENCOGE_FACTORES * sum(
+            PESOS.get(tipo + '|' + f, base) - base for f in factores)
     return total
 
 # Tope de licencias métricas simultáneas que se permite combinar en un candidato
@@ -407,6 +468,8 @@ def normalizar_qu_gu(palabra):
     return palabra
 
 
+_H_INTERVOCALICA = re.compile('(?<=[%s])h(?=[%s])' % (''.join(vocales), ''.join(vocales)))
+
 MARCAS = ('#', '~')
 
 
@@ -467,6 +530,11 @@ def palabra_silabas_acentos(palabra):
     factor_final = 0
     num_silabas = 0
     palabra = normalizar_qu_gu(palabra)
+    # La h intervocálica es muda y no rompe el diptongo: *sobrehumana* es
+    # so-breu-ma-na y *prohibido* es proi-bi-do. Dejarla hacía contar una sílaba
+    # de más, y como el par resultante sí es diptongo tampoco se ofrecía la
+    # variante con sinéresis: la medida correcta quedaba fuera de alcance.
+    palabra = _H_INTERVOCALICA.sub('', palabra)
     acento = None
     for i, c in enumerate(palabra):
         if c in vocales:
@@ -703,8 +771,10 @@ def puntos_de_decision(verso_op, arte):
         silabas, acento, factor = palabra_silabas_acentos(palabra)
         sig = None if i == len(verso_op) - 1 else verso_op[i + 1]
         num_silabas += silabas
+        cierra = (arte > 0 and palabra not in atonas
+                  and en_hemistiquio(num_silabas, factor, arte))
         if sig and termina_por_vocal(palabra) and empieza_por_vocal(sig) \
-                and not en_hemistiquio(num_silabas, factor, arte) and not yeye(sig):
+                and not cierra and not yeye(sig):
             num_silabas -= 1
             contactos.append(i)
         if arte > 0 and palabra not in atonas and en_hemistiquio(num_silabas, factor, arte):
@@ -949,8 +1019,14 @@ def verso_silabas_acentos_tipo(verso, arte=0, detectar_amb=0, ctx=None):
                         acentos.append(acento_nuevo)
 
             # sinalefas
+            # La sinalefa no cruza la cesura, pero un hemistiquio NO puede acabar
+            # en palabra átona: sin esa guarda, una preposición como *de* daba
+            # falsamente por cerrado el hemistiquio, bloqueaba su propia sinalefa
+            # y el verso salía con una sílaba de más.
+            cierra_hemistiquio = (arte > 0 and palabra not in atonas
+                                  and en_hemistiquio(num_silabas, factor, arte))
             if palabra_siguiente and termina_por_vocal(palabra) and empieza_por_vocal(
-                    palabra_siguiente) and not en_hemistiquio(num_silabas, factor, arte) \
+                    palabra_siguiente) and not cierra_hemistiquio \
                     and not yeye(palabra_siguiente):
                 num_silabas -= 1
 
@@ -961,9 +1037,26 @@ def verso_silabas_acentos_tipo(verso, arte=0, detectar_amb=0, ctx=None):
     factor_palabra_final = palabra_silabas_acentos(palabra_final)[2] if palabra_final[-5:] != "mente" else 0
     num_silabas += factor_palabra_final
 
-    # si es mayor de once, se vuelve a contar teniendo en cuenta el hemistiquio (llamada recursiva)
+    # Un verso de más de once sílabas PUEDE ser compuesto: la cláusula rítmica
+    # española no da para más, así que se parte en hemistiquios y cada uno lleva
+    # su propia compensación final. Pero no todos lo son, y decidirlo por la
+    # longitud es un error: medido, la cesura es imprescindible en el alejandrino
+    # (0.79 frente a 0.62) y perjudica en 12, 13, 15, 16 y 17.
+    # Así que se calculan las DOS lecturas y se queda la más probable, que es
+    # para lo que sirve tener un modelo de la tradición.
     if num_silabas > 11 and arte == 0:
-        _, num_silabas, acentos, _ = verso_silabas_acentos_tipo(verso, num_silabas, 0, ctx)
+        simple = (num_silabas, acentos)
+        _, n_comp, a_comp, _ = verso_silabas_acentos_tipo(verso, num_silabas, 0, ctx)
+        if CESURA == 'clasica' or MODELO_PATRONES is None or not a_comp or not acentos:
+            # Norma clásica: todo verso de más de once sílabas es compuesto,
+            # porque la cláusula rítmica española no da para más.
+            num_silabas, acentos = n_comp, a_comp
+        else:
+            def _verosimilitud(medida, patron):
+                return (PRIOR_MEDIDA_EN_CESURA * _patrones.log_prob_medida(MODELO_PATRONES, medida)
+                        + _patrones.log_prob(MODELO_PATRONES, patron, medida))
+            if _verosimilitud(n_comp, a_comp) > _verosimilitud(*simple):
+                num_silabas, acentos = n_comp, a_comp
 
     v_final = verso, num_silabas, acentos, clasificar(num_silabas, acentos)
 
@@ -1082,6 +1175,15 @@ def escandir_lista_versos(versos, contexto=14):
 
 
 PRIOR_MEDIDA_PLANO = False
+CESURA = 'clasica'
+# 'clasica'  todo verso de más de once sílabas se lee como compuesto, que es la
+#            doctrina (Navarro Tomás): la cláusula rítmica española no admite
+#            más de once sílabas seguidas sin pausa.
+# 'probable' se calculan las dos lecturas, simple y compuesta, y gana la más
+#            probable según el modelo de la tradición. Rinde algo más en los
+#            corpus medidos, pero es una decisión estadística y no normativa.
+PRIOR_MEDIDA_EN_CESURA = 0.5   # el prior de medida empuja todo hacia el alejandrino,
+# que es la medida larga más frecuente: se atempera para que no arrastre
 
 
 def proyectar_marcas(verso_original, candidato):

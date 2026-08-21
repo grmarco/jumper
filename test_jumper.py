@@ -146,7 +146,7 @@ class PruebaContratoPublico(unittest.TestCase):
 
     def test_existen(self):
         for nombre in ('escandir_texto', 'escandir_lista_versos', 'most_frequent',
-                       'escandir_verso', 'escandir_poema'):
+                       'escandir_verso', 'escandir_poema', 'rima_de', 'rima_del_poema'):
             self.assertTrue(callable(getattr(jm, nombre, None)), nombre)
 
     def test_forma_de_la_salida(self):
@@ -191,6 +191,72 @@ class PruebaSalidaLegible(unittest.TestCase):
         etiquetado = jm.escandir_verso(verso)[1]
         self.assertIn('Clori', etiquetado)
         self.assertIn('¡', etiquetado)
+
+
+class PruebaRima(unittest.TestCase):
+    """Rima consonante y asonante de la palabra."""
+
+    # (palabra A, palabra B, ¿consuenan?, ¿asuenan?)
+    PARES = [
+        ('tierra', 'guerra', True, True),      # el núcleo del diptongo es la e
+        ('tierra', 'bella', False, True),      # sólo asonancia e-a
+        ('dónde', 'esconde', True, True),      # la tilde no forma parte de la rima
+        ('batallas', 'rayas', True, True),     # yeísmo: ll e y son el mismo fonema
+        ('sollozo', 'pozo', True, True),
+        ('pájaro', 'bárbaro', False, True),    # asonancia esdrújula á-o
+        ('rey', 'ley', True, True),
+        ('vida', 'herida', True, True),        # la h es muda
+        ('amor', 'flor', True, True),
+        ('cielo', 'suelo', True, True),
+        ('bella', 'sevilla', False, False),
+    ]
+
+    def test_pares(self):
+        for a, b, cons, aso in self.PARES:
+            with self.subTest(par=(a, b)):
+                ra, rb = jm.rima_de(a), jm.rima_de(b)
+                self.assertEqual(ra[0] == rb[0], cons, f'consonante {ra} {rb}')
+                self.assertEqual(ra[1] == rb[1], aso, f'asonante {ra} {rb}')
+
+    def test_adverbios_en_mente(self):
+        """La rima la manda la terminación, aunque la base lleve tilde."""
+        for palabra in ('fácilmente', 'dulcemente', 'rápidamente'):
+            with self.subTest(palabra=palabra):
+                self.assertEqual(jm.rima_de(palabra), ('ente', 'ee'))
+
+    def test_palabra_sin_rima(self):
+        for entrada in ('', '   ', '...', 'psst'):
+            with self.subTest(entrada=entrada):
+                self.assertEqual(len(jm.rima_de(entrada)), 2)
+
+
+class PruebaEsquemaDeRima(unittest.TestCase):
+    """Esquema de rima del poema."""
+
+    CUARTETO = ['Cuando la alegre y dulce primavera',
+                'a partir sus riquezas comenzaba,',
+                'y de los verdes campos desterraba',
+                'aquella estéril sequedad primera,']
+
+    ROMANCE = ['Que por mayo era por mayo',
+               'cuando hace la calor,',
+               'cuando los trigos encañan',
+               'y están los campos en flor,',
+               'cuando canta la calandria',
+               'y responde el ruiseñor,',
+               'cuando los enamorados',
+               'van a servir al amor,']
+
+    def test_cuarteto_abba(self):
+        self.assertEqual(jm.rima_del_poema(self.CUARTETO)[0], 'ABBA')
+
+    def test_romance(self):
+        """Pares con una sola asonancia, impares libres, y en minúscula."""
+        esquema = jm.rima_del_poema(self.ROMANCE)[0]
+        self.assertEqual(esquema, '-a-a-a-a')
+
+    def test_poema_vacio(self):
+        self.assertEqual(jm.rima_del_poema([])[0], '')
 
 
 

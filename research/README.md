@@ -1,34 +1,4 @@
-# Banco de pruebas
-
-Cuaderno de trabajo del que sale `jumper.py`. Aquí está el código de desarrollo,
-los guiones que estiman las tablas embebidas y el registro de lo que se midió,
-lo que funcionó y lo que no.
-
-## Cómo se organiza
-
-| | |
-|---|---|
-| `jumper_v2.py` | el núcleo en desarrollo, con sus módulos hermanos `tonicidad_norma.py`, `rasgos.py` y `patrones.py` |
-| `construir.py` | genera el `jumper.py` de la raíz: `python3 research/construir.py jumper.py` |
-| `estimar_pesos.py`, `patrones.py` | estiman las tablas medidas que van embebidas |
-| `particiones.py` | particiones desarrollo/prueba **por autor** y **por obra**, nunca por verso |
-| `evalkit.py` | reproduce el protocolo de evaluación del artículo sin pandas |
-| `techo_total.py`, `culpa.py`, `residuo.py`, `diag_b.py` | diagnóstico: dónde falla y de quién es la culpa |
-| `ranker.py` | perceptrón de referencia, para medir cuánto cuesta ser interpretable |
-| `pesos-agrupado-dev.json`, `patrones-dev.json` | las tablas, tal como se embeben |
-
-`jumper.py` es un artefacto generado: **no se edita a mano**, se regenera.
-
-## Los corpus no están aquí
-
-Los guiones de evaluación esperan `analisis-errores/corpora/` con ADSO y ADSO100
-(públicos, vía [Averell](https://pypi.org/project/averell/)) y `carvajal.csv`
-con la antología anotada por Antonio Carvajal, que no es redistribuible. Sin
-ellos se puede leer todo y regenerar el fichero único desde las tablas ya
-estimadas, pero no reejecutar las mediciones.
-
----
-
+# lab/ — banco de pruebas para mejorar Jumper
 
 Objetivo: iterar sobre el algoritmo midiendo cada cambio por separado en los tres
 corpus del paper de IEEE Access (ADSO100, ADSO, Carvajal).
@@ -650,3 +620,223 @@ El desarrollo sigue en módulos separados; el fichero se regenera con
 adso100 0.9573   adso 0.9561   carvajal 0.8234  (0.8291 vía escandir_poema)
 18/18 pruebas    0.23s / 1.90s / 1.05s
 ```
+
+---
+
+## Análisis de rima
+
+Portado de `js/rhymeAnalyzer.js` de [jumper_web](https://github.com/grmarco/jumper_web),
+apoyándose en el análisis de palabra de Jumper en lugar de duplicarlo — el módulo
+original lleva su propia copia de la lógica de acentuación, y es una copia
+antigua que arrastra el bug de `qu`/`gu` con tilde.
+
+Evaluado con `lab/eval_rima.py` contra la columna `Rhyme` de `carvajal.csv`:
+**3 064 versos anotados, 81 obras con esquema completo**, un gold que no se había
+usado nunca.
+
+### Resultado
+
+| sistema | esquema exacto | por verso |
+|---|---|---|
+| Rantanplan 0.7.1 (`always_return_rhyme=True`) | 0.466 | 0.6090 |
+| jumper_web (JS original) | 0.569 | 0.7008 |
+| **lab/rima.py** | **0.699** | **0.8355** |
+
+### Correcciones sobre el original, todas medidas
+
+1. **Núcleo de la sílaba tónica**, no la primera vocal del diptongo: *tierra*
+   rima con *guerra*. El original tomaba la *i* y lo parcheaba con un
+   `slice(idx-1+len)` frágil.
+2. **Quitar la tilde de la clave**: la posición ya indica la tónica, y
+   conservarla impedía que *dónde* rimase con *esconde*.
+3. **Dos pasadas**: toda la consonancia y después la asonancia. Resolverlas
+   verso a verso hace que un verso temprano que sólo asona se lleve versos que
+   habrían formado grupo consonante.
+4. **Yeísmo con `ll`/`y` como consonante.** Convertirlas en la vocal *i* crea
+   diptongos falsos (*sollozo* → *soiozo*) y **costó 10 puntos**.
+5. **El caso se decide una vez por poema**, no grupo a grupo: consonante
+   mayúscula, asonante minúscula. Acierta en **79 de 81 obras**; la regla de
+   arte mayor/menor sólo en 61.
+6. **Reconocimiento de forma estrófica** (la idea que sí valía la pena tomar de
+   Rantanplan): se calcula el esquema bajo las dos hipótesis de rima y gana la
+   que produce una forma reconocible — soneto, cuartetos, terceto encadenado,
+   pareados. Antes: 0.603. Después: 0.644.
+7. **El romance se reconstruye, no se filtra.** Sus impares son libres pero
+   pueden asonar por azar, así que no se detecta mirando el esquema ya
+   construido: hay que comprobar la forma sobre las rimas y reconstruirlo. Con
+   dos guardas para no confundirlo con un ABAB consonante cuyos pares asuenan
+   por añadidura. De 0.644 a **0.699** y de 0.754 a **0.835**.
+
+### Hipótesis probadas y descartadas
+
+* **Ventana de localidad.** La rima suele ser local —dentro de la estrofa—, así
+  que limitar su alcance parecía obvio. Medido, **empeora en todos los valores**
+  (0.616 con ventana de 16 frente a 0.699 sin límite): las silvas de este corpus
+  riman a mucha distancia.
+* **Detectar el romance por cobertura del mayor grupo asonante** (72/81, umbral
+  ajustado sobre 15 poemas) o **por regularidad de alternancia** (69/81, frente a
+  66/81 de "siempre consonante"). Ninguna fiable; se resolvió reconstruyendo la
+  forma.
+
+### Una corrección sobre Rantanplan
+
+En una primera medición pareció que se abstenía en 48 de 81 poemas y que, donde
+respondía, acertaba el 98.5 %. **Era un parámetro por defecto**: con
+`always_return_rhyme=True` responde en 80 de 81 y baja a 0.6090. Aquel 98.5 % era
+sobre un subconjunto que él mismo seleccionaba.
+
+### Lo que queda
+
+**Cuatro poemas concentran el 59 % del error**, y son formas largas e inusuales:
+*Siesta en el Mirador* (bloques de siete versos monorrimos), *Centinelas*
+(silva de 7/11/14 muy irregular), *Sol que Alude*, *Las Ínsulas Extrañas*.
+Ampliar el catálogo de formas es el camino, pero cada forma nueva cubre un solo
+poema de este corpus: haría falta más material anotado para que valga la pena.
+
+---
+
+## El error de medida en Carvajal
+
+Fallar la medida es el error más grave: si el verso no mide lo que debe, el
+patrón acentual ya no puede ser correcto. `lab/medidas.py` estudia, para cada
+verso cuya medida no se alcanza, qué medidas **puede** producir el algoritmo,
+cuál pide el gold y si la columna `Length` concuerda con su propio `Metric`.
+
+La señal que lo desató: en el grupo mayoritario las medidas alcanzables eran
+**siempre mayores** que la del gold, nunca menores. Contábamos de más, y de
+forma sistemática.
+
+### Tres bugs
+
+**1. La *h* intervocálica bloqueaba el diptongo.** Es muda y no debería
+romperlo: `sobrehumana` daba 5 sílabas en vez de 4, `prohibido` 4 en vez de 3,
+`rehusar` 3 en vez de 2. Y como el par resultante sí es diptongo, `posiciones_hiato`
+devolvía `[]` y **tampoco se ofrecía la variante con sinéresis**: la medida
+correcta quedaba fuera de alcance por completo.
+
+**2. La cesura se cerraba en palabra átona.** En `Ciñe tu anillo de oro mi caz.
+Y cuando todas`, `en_hemistiquio(6, factor_de=1, arte=14)` daba `6+1 == 7` y el
+algoritmo daba por cerrado el hemistiquio **después de la preposición «de»**,
+bloqueando su propia sinalefa `de_oro`. Un hemistiquio no puede acabar en átona;
+la guarda `palabra not in atonas` existía para la compensación y faltaba en el
+bloqueo de la sinalefa.
+
+**3. Se decidía por la longitud si un verso era compuesto.** La cesura es un
+fenómeno general —la cláusula rítmica española no da para más de once sílabas, y
+por eso los versos largos se parten en hemistiquios—, así que **ninguna medida
+debe quedar excluida a priori**. Lo que estaba mal era imponerla por regla.
+
+Medido por medida en Carvajal, la cesura es **imprescindible** en el alejandrino
+y **perjudica** en todas las demás:
+
+| medida | n | con cesura | sin cesura |
+|---|---|---|---|
+| **14** | 677 | **0.7858** | 0.6160 |
+| 12 | 44 | 0.7500 | **0.8182** |
+| 13 | 19 | 0.5789 | **0.8947** |
+| 15 | 19 | 0.5789 | **0.7368** |
+| 16 | 12 | 0.7500 | **0.8333** |
+| 17 | 11 | 0.6364 | **0.7273** |
+
+Eso no dice que esos versos no tengan cesura, sino que **la anotación no aplica
+su compensación silábica** salvo en el alejandrino, que es el único que marca
+con barra:
+
+| medida | versos | con cesura (`/`) |
+|---|---|---|
+| 11 | 2 336 | 0 % |
+| 12 | 41 | 0 % |
+| 13 | 19 | 0 % |
+| **14** | **682** | **97.1 %** |
+| 15 | 20 | 15 % |
+| 16, 17, 20, 23 | 35 | 0 % |
+
+**Dónde cae la cesura ya era correcto.** `ceil(n/2)` no parte el verso por la
+mitad simétrica: da 7+6 para el tridecasílabo, 8+7 para el pentadecasílabo y 9+8
+para el heptadecasílabo, que son exactamente los cortes clásicos. La única
+variante que no cubre es el 7+5 del dodecasílabo.
+
+**Si un verso largo es compuesto** queda como opción declarada, `CESURA`:
+
+* `'clasica'` (por defecto) — todo verso de más de once sílabas se lee como
+  compuesto, que es la doctrina: la cláusula rítmica española no admite más de
+  once sílabas seguidas sin pausa.
+* `'probable'` — se calculan las dos lecturas y gana la más probable según el
+  modelo de la tradición.
+
+`'probable'` rinde 0.20 puntos más en Carvajal (0.8273 frente a 0.8253) y 0.23 en
+su mitad reservada, pero es una decisión **estadística sobre este corpus**, no
+normativa. Por defecto va la norma: un escandidor tiene que aplicar bien el
+criterio clásico antes que apurar décimas en un dataset.
+
+### Resultado
+
+| | antes | ahora |
+|---|---|---|
+| Carvajal | 0.8241 | **0.8253** |
+| Carvajal reservado | 0.8451 | **0.8460** |
+| ADSO | 0.9570 | 0.9570 |
+| ADSO100 | 0.9558 | **0.9573** |
+| versos con la medida inalcanzable | 59 (1.35 %) | **45 (1.03 %)** |
+
+(Con `CESURA = 'probable'`: Carvajal 0.8273, reservado 0.8483, 43 inalcanzables.)
+
+### De quién es lo que queda
+
+De los 45: **43 % es claramente del corpus** —versos truncados en el fichero
+(`música oscura si ve-`), `Length` que no cuadra con su propio patrón,
+medidas imposibles (`álamos vencidos` anotado con 3 sílabas cuando tiene 6)— y
+un 7.5 % es nuestro: versos que acaban en palabra átona por encabalgamiento
+(`…con la`), donde forzamos tónica la última palabra y además le sumamos el +1
+de aguda. Son 4 versos; no se tocó por no ajustar a cuatro casos.
+
+### Validación independiente de la rima: los sonetos de ADSO
+
+Toda la rima se había medido sobre Carvajal, que es también donde se tomaron las
+decisiones. ADSO no trae anotación de rima, pero **son sonetos**: su estructura
+se conoce sin anotarla. Son **692 sonetos completos**, de otra época y otro
+anotador, que no han intervenido en ninguna decisión del módulo.
+
+`lab/eval_rima_adso.py` comprueba si el análisis recupera la forma: cuartetos
+ABBA ABBA o ABAB ABAB y tercetos con dos o tres rimas.
+
+| | cuartetos | tercetos | soneto completo |
+|---|---|---|---|
+| antes | 0.949 | 0.967 | 0.919 |
+| **ahora** | **0.980** | **0.981** | **0.961** |
+
+Que un módulo afinado sobre Carvajal recupere el 96 % de los sonetos de ADSO es
+la mejor evidencia de que no está sobreajustado.
+
+### Dos mejoras que salieron de ahí, las dos doctrinales
+
+**El acento de los adverbios en `-mente`.** La rima la manda siempre la
+terminación: *fácilmente* rima en `-ente`, no en `-acilmente`. Fallaba sólo
+cuando la base lleva tilde, porque se tomaba esa tilde como acento. El doble
+acento de `-mente` estaba implementado en el análisis de verso pero no en el de
+palabra, que es lo que usa la rima.
+
+**La forma completa los versos sueltos.** Un poeta puede permitirse una rima
+imperfecta: en un soneto ABBA ABBA cuyo segundo verso sólo *asuena* con el grupo
+B, ese verso pertenece a B porque **la forma lo exige**. Un lector lo ve; el
+agrupamiento por rima, solo, no. Se completa únicamente cuando el verso asuena
+con exactamente un grupo existente **y** al asignarlo el esquema pasa a encajar
+en una forma del catálogo.
+
+Resultado: ADSO 0.919 → **0.961** y Carvajal 0.699 → **0.712**. Subir en los dos
+a la vez, y sobre todo en el que no se tocó, es lo que distingue una mejora real
+de un ajuste.
+
+### El yeísmo es indiferente
+
+Igualar `ll` e `y` es una decisión de época —en el Siglo de Oro eran fonemas
+distintos—, así que quedó tras la opción `YEISMO`. Medido sobre los sonetos de
+ADSO: **cifras idénticas con y sin él**. Los pares `ll`/`y` en posición de rima
+son demasiado escasos para decidir nada.
+
+### Lo que queda
+
+27 sonetos de 692. El 81 % son versos sueltos cuya pareja tampoco asuena en
+nuestro modelo (`urdimbre` con `diciembre`), y cinco tienen cuartetos que no son
+ni ABBA ni ABAB. Ampliar más el catálogo o relajar más la rima cubriría casos
+sueltos a costa de precisión: es donde conviene parar.

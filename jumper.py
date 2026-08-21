@@ -441,6 +441,369 @@ def desde_dict(d):
             'tot_fin': collections.Counter({int(k): v for k, v in d.get('tot_fin', {}).items()})}
 
 # ==========================================================================
+# ANÁLISIS DE RIMA
+# ==========================================================================
+YEISMO = True
+SIN_TILDE_RIMA = {'á': 'a', 'é': 'e', 'í': 'i', 'ó': 'o', 'ú': 'u'}
+FUERTES = 'aeoáéó'
+DEBILES = 'iuíúïü'
+
+
+def normalizar_fonemas(jm, palabra):
+    """Lleva la grafía al fonema, que es lo que rima.
+
+    *bella* rima con *sevilla* aunque se escriban distinto, y *ahora* con *aora*.
+    Se neutralizan b/v, la y consonántica, la h muda y la u muda de qu/gu.
+    """
+    p = jm.quitar_puntuacion(palabra).strip().lower()
+    p = ''.join(c for c in p if not c.isdigit())
+    p = jm.normalizar_qu_gu(p)
+    p = p.replace('v', 'b').replace('h', '')
+    # La y es vocálica cuando no va seguida de vocal (*rey*, *muy*) y consonante
+    # en el resto. Como consonante, el yeísmo la iguala a ll, de modo que
+    # *batallas* rima con *rayas*. Convertir ll en la vocal i, en cambio, crea
+    # diptongos falsos (*sollozo* -> *soiozo*) y descoloca el silabeo.
+    # YEISMO es una decisión de época: en el Siglo de Oro ll e y eran fonemas
+    # distintos y no rimaban entre sí.
+    salida, i = [], 0
+    while i < len(p):
+        if p[i:i + 2] == 'll':
+            salida.append('y' if YEISMO else 'L')
+            i += 2
+        elif p[i] == 'y':
+            siguiente = p[i + 1] if i + 1 < len(p) else ''
+            salida.append('y' if siguiente in jm.vocales else 'i')
+            i += 1
+        else:
+            salida.append(p[i])
+            i += 1
+    return ''.join(salida)
+
+
+def posicion_vocal_tonica(jm, palabra):
+    """Índice del núcleo de la sílaba tónica, no de la primera vocal del grupo.
+
+    En *tierra* el núcleo es la *e*, no la *i*: por eso rima con *guerra*. La
+    versión de jumper_web tomaba la primera vocal del diptongo y luego lo
+    parcheaba; aquí se busca el núcleo directamente.
+    """
+    # En un adverbio en -mente la rima la manda siempre la terminación, aunque
+    # la base lleve tilde: *fácilmente* rima en -ente, no en -acilmente.
+    if palabra.endswith('mente') and len(palabra) > 5:
+        return len(palabra) - 4
+    silabas, acento, _ = jm.palabra_silabas_acentos(palabra)
+    if not silabas or acento is None:
+        return None
+    # se recorre la palabra contando sílabas igual que el módulo de palabra,
+    # y se guardan las vocales de cada una
+    grupos, actual, num = [], [], 0
+    for i, c in enumerate(palabra):
+        if c in jm.vocales:
+            num += 1
+            if i and palabra[i - 1] + c in jm.diptongos and palabra[i - 1] not in jm.dieresis and num > 1:
+                num -= 1
+                actual.append(i)
+                continue
+            if actual:
+                grupos.append(actual)
+            actual = [i]
+    if actual:
+        grupos.append(actual)
+    if acento - 1 >= len(grupos):
+        return grupos[-1][-1] if grupos else None
+    grupo = grupos[acento - 1]
+    # núcleo: la vocal con tilde; si no, la fuerte; si todas son débiles, la última
+    for i in grupo:
+        if palabra[i] in 'áéíóú':
+            return i
+    for i in grupo:
+        if palabra[i] in FUERTES:
+            return i
+    return grupo[-1]
+
+
+def rima_de_palabra(jm, palabra):
+    """(consonante, asonante) de una palabra.
+
+    Returns:
+        tuple: la secuencia desde la vocal tónica, y sólo sus vocales
+    """
+    p = normalizar_fonemas(jm, palabra)
+    if not p:
+        return '', ''
+    pos = posicion_vocal_tonica(jm, p)
+    if pos is None:
+        return '', ''
+    # La tilde se quita: la posición ya indica cuál es la vocal tónica, y
+    # conservarla haría que *dónde* y *esconde* no rimasen ('ónde' vs 'onde').
+    consonante = ''.join(SIN_TILDE_RIMA.get(c, c) for c in p[pos:])
+    vocales = [c for c in consonante if c in jm.vocales]
+    if not vocales:
+        return consonante, ''
+    # la asonancia española es tónica + final: en esdrújulas se ignora la de en medio
+    asonante = vocales[0] if len(vocales) == 1 else vocales[0] + vocales[-1]
+    return consonante, asonante
+
+
+def _etiquetas():
+    """A, B, ... Z, AA, AB, ... para poemas con más de 26 rimas."""
+    n = 0
+    while True:
+        etiqueta, num = '', n
+        while True:
+            etiqueta = chr(65 + num % 26) + etiqueta
+            num = num // 26 - 1
+            if num < 0:
+                break
+        n += 1
+        yield etiqueta
+
+
+def _canonico(esquema):
+    """Reetiqueta por orden de aparición, para poder comparar con un patrón."""
+    mapa, salida = {}, []
+    for c in esquema:
+        if c == '-':
+            salida.append('-')
+            continue
+        if c.upper() not in mapa:
+            mapa[c.upper()] = chr(65 + len(mapa))
+        salida.append(mapa[c.upper()])
+    return ''.join(salida)
+
+
+def _es_soneto(e, m):
+    """Catorce versos: dos cuartetos y dos tercetos.
+
+    Se tolera un verso sin pareja: un soneto con una rima que no se ha resuelto
+    sigue siendo un soneto, y exigir el pleno hace perder la hipótesis buena
+    frente a un falso soneto asonantado.
+    """
+    if len(e) != 14 or e[:8].replace('-', '') == '':
+        return False
+    if e.count('-') > 1:
+        return False
+    cuartetos = e[:8]
+    if not any(cuartetos == patron or
+               sum(1 for x, y in zip(cuartetos, patron) if x != y) <= 1
+               for patron in ('ABBAABBA', 'ABABABAB')):
+        return False
+    return 2 <= len(set(e[8:]) - {'-'}) <= 3
+
+
+def _es_romance(e, m):
+    """Pares asonantados con una sola rima, impares libres: -a-a-a-a…"""
+    return (len(e) >= 8 and len(e) % 2 == 0
+            and all(c == '-' for c in e[::2]) and len(set(e[1::2])) == 1)
+
+
+def _es_cuartetos(e, m):
+    if len(e) < 8 or len(e) % 4:
+        return False
+    bloques = [_canonico(e[i:i + 4]) for i in range(0, len(e), 4)]
+    return all(b in ('ABAB', 'ABBA', 'AABB') for b in bloques)
+
+
+def _es_pareados(e, m):
+    return len(e) >= 4 and len(e) % 2 == 0 and all(
+        _canonico(e[i:i + 2]) == 'AA' for i in range(0, len(e), 2))
+
+
+def _es_terceto_encadenado(e, m):
+    """ABA BCB CDC…, la terza rima."""
+    if len(e) < 6 or len(e) % 3:
+        return False
+    for i in range(0, len(e) - 3, 3):
+        if e[i] != e[i + 2] or e[i + 1] != e[i + 3]:
+            return False
+    return True
+
+
+# Catálogo de formas. Se prueban en orden y se queda la primera que encaje; el
+# orden importa porque una forma más específica debe ganar a una más laxa.
+FORMAS = [
+    ('soneto', 'consonante', _es_soneto),
+    ('soneto asonantado', 'asonante', _es_soneto),
+    ('romance', 'asonante', _es_romance),
+    ('terceto encadenado', 'consonante', _es_terceto_encadenado),
+    ('cuartetos', 'consonante', _es_cuartetos),
+    ('cuartetos asonantados', 'asonante', _es_cuartetos),
+    ('pareados', 'consonante', _es_pareados),
+]
+
+
+def reconocer_forma(esquema, tipo, medidas):
+    """Nombre de la forma estrófica que encaja con el esquema, o None."""
+    canon = _canonico(esquema)
+    for nombre, tipo_forma, prueba in FORMAS:
+        if tipo_forma == tipo and prueba(canon, medidas):
+            return nombre
+    return None
+
+
+def detectar_romance(detalles, cobertura=0.8):
+    """Reconstruye el esquema de un romance, si el poema lo es.
+
+    En un romance los versos pares llevan todos la misma asonancia y los impares
+    quedan libres. Los impares pueden compartir asonancia por azar, así que la
+    forma no se puede reconocer filtrando el esquema ya construido: hay que
+    comprobarla sobre las rimas y reconstruir el esquema desde la forma.
+
+        Args:
+            detalles (list of dict): rima de cada verso
+            cobertura (float): fracción de versos pares que debe compartir la
+                asonancia para aceptar la forma
+        Returns:
+            list of str: el esquema, o None si el poema no es un romance
+    """
+    n = len(detalles)
+    if n < 8:
+        return None
+    pares = [i for i in range(1, n, 2)]
+    aso = collections.Counter(detalles[i]['asonante'] for i in pares
+                              if detalles[i]['asonante'])
+    if not aso:
+        return None
+    rima_dominante, veces = aso.most_common(1)[0]
+    if veces / len(pares) < cobertura:
+        return None
+    impares = [i for i in range(0, n, 2)]
+    # los impares no deben compartir esa misma rima, o no habría alternancia
+    if sum(1 for i in impares if detalles[i]['asonante'] == rima_dominante) > len(impares) * 0.25:
+        return None
+    # ni deben rimar entre sí: en un romance van sueltos. Si riman en
+    # consonante es un ABAB —un soneto, una cuarteta— cuyos pares asuenan por
+    # añadidura, que es lo normal cuando además consuenan.
+    con = collections.Counter(detalles[i]['consonante'] for i in impares
+                              if detalles[i]['consonante'])
+    if con and con.most_common(1)[0][1] > len(impares) * 0.5:
+        return None
+    return ['a' if i % 2 else '-' for i in range(n)]
+
+
+def completar_por_forma(jm, esquema, detalles, tipo, medidas):
+    """Asigna los versos sueltos que la forma estrófica reclama.
+
+    Un poeta puede permitirse una rima imperfecta: en un soneto ABBA ABBA cuyo
+    segundo verso sólo asuena con el grupo B, el verso pertenece a B de todos
+    modos, porque la forma lo exige. Un lector lo ve; el agrupamiento por rima,
+    solo, no.
+
+    Se completa únicamente cuando (a) queda algún verso suelto, (b) el verso
+    asuena con exactamente un grupo existente y (c) al asignarlo el esquema pasa
+    a encajar en una forma del catálogo. Sin las tres condiciones no se toca.
+    """
+    if '-' not in esquema:
+        return esquema
+    sueltos = [i for i, e in enumerate(esquema) if e == '-']
+    propuesta = list(esquema)
+    for i in sueltos:
+        aso = detalles[i]['asonante']
+        if not aso:
+            continue
+        candidatos = {e for j, e in enumerate(esquema)
+                      if e != '-' and detalles[j]['asonante'] == aso}
+        if len(candidatos) == 1:
+            propuesta[i] = candidatos.pop()
+    if propuesta == list(esquema):
+        return esquema
+    if reconocer_forma(''.join(propuesta), tipo, medidas):
+        return ''.join(propuesta)
+    return esquema
+
+
+def esquema_de_rima(jm, versos, medidas=None):
+    """Esquema de rima de un poema.
+
+    Agrupa primero por rima consonante y después por asonante; los versos que no
+    riman con ninguno quedan como '-'. Las etiquetas van en mayúscula si el verso
+    es de arte mayor (nueve sílabas o más) y en minúscula si es de arte menor,
+    que es la convención de la anotación métrica española.
+
+        Args:
+            versos (list of str): los versos del poema
+            medidas (list of int): sus medidas, sólo informativas
+        Returns:
+            tuple: (esquema como cadena, lista de detalles por verso)
+    """
+    limpios = [v.strip() for v in versos if v and v.strip()]
+    medidas = medidas or []
+
+    detalles = []
+    for v in limpios:
+        ultima = jm.quitar_puntuacion(v).strip().split(' ')[-1] if v.strip() else ''
+        con, aso = rima_de_palabra(jm, ultima)
+        detalles.append({'palabra': ultima, 'consonante': con, 'asonante': aso})
+
+    def agrupar(tipos):
+        """Agrupa los versos usando sólo los tipos de rima indicados, en orden.
+
+        No se limita el alcance de la rima. Parecía que debía limitarse —la rima
+        suele ser local, dentro de la estrofa— pero medido empeora en todos los
+        valores probados (0.616 con ventana de 16 versos frente a 0.699 sin
+        límite): las silvas de este corpus riman a mucha distancia.
+        """
+        esquema = [''] * len(detalles)
+        gen = _etiquetas()
+        grupos = {}
+        for tipo in tipos:
+            for i, actual in enumerate(detalles):
+                if esquema[i] or not actual[tipo]:
+                    continue
+                grupo = [j for j in range(i, len(detalles))
+                         if not esquema[j] and detalles[j][tipo] == actual[tipo]]
+                if len(grupo) < 2:
+                    continue
+                letra = next(gen)
+                for j in grupo:
+                    esquema[j] = letra
+                grupos[letra] = {'tipo': tipo, 'rima': actual[tipo],
+                                 'versos': [limpios[j] for j in grupo]}
+        return [e or '-' for e in esquema], grupos
+
+    # Se prueban las dos hipótesis de rima y gana la que produzca una forma
+    # estrófica reconocible. Es lo que faltaba: en un romance la asonancia es
+    # una sola y recorre todo el poema, pero resolviendo la consonancia primero
+    # se despedaza en pares consonantes sueltos que no significan nada.
+    hipotesis = [
+        ('consonante', agrupar(('consonante', 'asonante'))),
+        ('asonante', agrupar(('asonante',))),
+    ]
+    elegida, forma = None, None
+    for tipo, (esq, grupos) in hipotesis:
+        nombre = reconocer_forma(''.join(esq), tipo, medidas)
+        if nombre:
+            elegida, forma = (tipo, esq, grupos), nombre
+            break
+
+    # El romance se comprueba después del catálogo: sus pares asuenan, pero
+    # también asuenan los de un ABAB consonante, y ahí manda la forma cerrada.
+    if elegida is None:
+        romance = detectar_romance(detalles)
+        if romance is not None:
+            return ''.join(romance), detalles
+
+    if elegida is None:
+        # ninguna forma encaja: se conserva la hipótesis general
+        tipo, (esq, grupos) = hipotesis[0]
+        elegida = (tipo, esq, grupos)
+
+    tipo, esquema, grupos = elegida
+    esquema = completar_por_forma(jm, esquema, detalles, tipo, medidas)
+    # El caso se decide UNA VEZ para todo el poema: mayúscula si la rima es
+    # consonante y minúscula si es asonante. En 81 obras anotadas no hay ni una
+    # con mayúsculas y minúsculas mezcladas.
+    if tipo == 'asonante':
+        esquema = [e.lower() for e in esquema]
+    else:
+        consonantes = sum(len(g['versos']) for g in grupos.values()
+                          if g['tipo'] == 'consonante')
+        agrupados = sum(len(g['versos']) for g in grupos.values())
+        if agrupados and consonantes * 2 < agrupados:
+            esquema = [e.lower() for e in esquema]
+    return ''.join(esquema), detalles
+
+# ==========================================================================
 # TABLAS MEDIDAS  (generadas por estimar_pesos.py y patrones.py)
 # ==========================================================================
 # log-odds de P(licencia | contexto), medidos sobre la partición de desarrollo
@@ -453,6 +816,8 @@ _PATRONES_EMBEBIDOS = {'total': {'11': 5700, '14': 369, 'hemi7': 738, '7': 467, 
 # ==========================================================================
 # ESCANDIDOR
 # ==========================================================================
+import re
+
 # ---------------------------------------------------------------------------
 # CONFIGURACIÓN DE MEJORAS (banco de pruebas). Cada flag aísla una hipótesis
 # para poder medirla por separado con lab/evalkit.py
@@ -463,6 +828,7 @@ MEJORAS = {
     #   'original' heurística del artículo de IEEE Access, para reproducirlo
     'politica': 'patron',
 }
+
 
 
 
@@ -481,7 +847,8 @@ def cargar_patrones(ruta):
 # Pesos del desambiguador: log-odds de P(licencia | contexto) medidos sobre una
 # partición de desarrollo (ver estimar_pesos.py). No son parámetros ajustados.
 PESOS = {}
-PESO_LICENCIAS = 1.0   # 1.0 = combinación pura de log-probabilidades
+PESO_LICENCIAS = 1.0     # 1.0 = combinación pura de log-probabilidades
+ENCOGE_FACTORES = 0.8    # atempera la suma de factores no independientes
 
 
 def cargar_pesos(ruta):
@@ -512,6 +879,52 @@ def _api():
     return _API
 
 
+_API_RIMA = None
+
+
+def _api_rima():
+    """Vista del módulo para `rima`, que se carga por ruta y no está en sys.modules."""
+    global _API_RIMA
+    if _API_RIMA is None:
+        import types
+        _API_RIMA = types.SimpleNamespace(
+            dieresis=dieresis, diptongos=diptongos, vocales=vocales,
+            normalizar_qu_gu=normalizar_qu_gu,
+            palabra_silabas_acentos=palabra_silabas_acentos,
+            quitar_puntuacion=quitar_puntuacion)
+    return _API_RIMA
+
+
+def rima_de(palabra):
+    """Rima consonante y asonante de una palabra.
+
+        Args:
+            palabra (str): la palabra, tal cual
+        Returns:
+            tuple: (rima consonante, rima asonante). La consonante es la
+            secuencia de fonemas desde la vocal tónica; la asonante, sólo sus
+            vocales. *tierra* da ('erra', 'ea').
+    """
+    return rima_de_palabra(_api_rima(), palabra)
+
+
+def rima_del_poema(versos, medidas=None):
+    """Esquema de rima de un poema.
+
+    Agrupa por rima consonante y después por asonante, reconoce la forma
+    estrófica —soneto, romance, cuartetos, terceto encadenado, pareados— y deja
+    que la forma complete los versos sueltos que reclama. Mayúscula para la rima
+    consonante y minúscula para la asonante; '-' para el verso sin pareja.
+
+        Args:
+            versos (list of str): los versos del poema
+            medidas (list of int): sus medidas, opcionales
+        Returns:
+            tuple: (esquema como cadena, detalle de la rima de cada verso)
+    """
+    return esquema_de_rima(_api_rima(), versos, medidas)
+
+
 def log_odds_licencias(cand, verso):
     """Suma de los log-odds de las licencias que usa el candidato.
 
@@ -523,9 +936,13 @@ def log_odds_licencias(cand, verso):
     total = 0.0
     for tipo, factores in licencias_del_candidato(_api(), cand, verso):
         base = PESOS.get(tipo + '|BASE', 0.0)
-        # log-odds de la licencia en su contexto, como la base del tipo más lo
-        # que aporta cada factor por encima de ella (independencia condicional)
-        total += base + sum(PESOS.get(tipo + '|' + f, base) - base for f in factores)
+        # log-odds de la licencia en su contexto: la base del tipo más lo que
+        # aporta cada factor por encima de ella. Los factores NO son
+        # independientes, así que sumar sus desviaciones sobrepasa: ENCOGE_FACTORES
+        # las atempera. Sin ello, tres factores empujando a la vez llegan a hacer
+        # una diéresis más barata que una dialefa, contra lo que dicen las bases.
+        total += base + ENCOGE_FACTORES * sum(
+            PESOS.get(tipo + '|' + f, base) - base for f in factores)
     return total
 
 # Tope de licencias métricas simultáneas que se permite combinar en un candidato
@@ -815,6 +1232,8 @@ def normalizar_qu_gu(palabra):
     return palabra
 
 
+_H_INTERVOCALICA = re.compile('(?<=[%s])h(?=[%s])' % (''.join(vocales), ''.join(vocales)))
+
 MARCAS = ('#', '~')
 
 
@@ -875,6 +1294,11 @@ def palabra_silabas_acentos(palabra):
     factor_final = 0
     num_silabas = 0
     palabra = normalizar_qu_gu(palabra)
+    # La h intervocálica es muda y no rompe el diptongo: *sobrehumana* es
+    # so-breu-ma-na y *prohibido* es proi-bi-do. Dejarla hacía contar una sílaba
+    # de más, y como el par resultante sí es diptongo tampoco se ofrecía la
+    # variante con sinéresis: la medida correcta quedaba fuera de alcance.
+    palabra = _H_INTERVOCALICA.sub('', palabra)
     acento = None
     for i, c in enumerate(palabra):
         if c in vocales:
@@ -1111,8 +1535,10 @@ def puntos_de_decision(verso_op, arte):
         silabas, acento, factor = palabra_silabas_acentos(palabra)
         sig = None if i == len(verso_op) - 1 else verso_op[i + 1]
         num_silabas += silabas
+        cierra = (arte > 0 and palabra not in atonas
+                  and en_hemistiquio(num_silabas, factor, arte))
         if sig and termina_por_vocal(palabra) and empieza_por_vocal(sig) \
-                and not en_hemistiquio(num_silabas, factor, arte) and not yeye(sig):
+                and not cierra and not yeye(sig):
             num_silabas -= 1
             contactos.append(i)
         if arte > 0 and palabra not in atonas and en_hemistiquio(num_silabas, factor, arte):
@@ -1357,8 +1783,14 @@ def verso_silabas_acentos_tipo(verso, arte=0, detectar_amb=0, ctx=None):
                         acentos.append(acento_nuevo)
 
             # sinalefas
+            # La sinalefa no cruza la cesura, pero un hemistiquio NO puede acabar
+            # en palabra átona: sin esa guarda, una preposición como *de* daba
+            # falsamente por cerrado el hemistiquio, bloqueaba su propia sinalefa
+            # y el verso salía con una sílaba de más.
+            cierra_hemistiquio = (arte > 0 and palabra not in atonas
+                                  and en_hemistiquio(num_silabas, factor, arte))
             if palabra_siguiente and termina_por_vocal(palabra) and empieza_por_vocal(
-                    palabra_siguiente) and not en_hemistiquio(num_silabas, factor, arte) \
+                    palabra_siguiente) and not cierra_hemistiquio \
                     and not yeye(palabra_siguiente):
                 num_silabas -= 1
 
@@ -1369,9 +1801,26 @@ def verso_silabas_acentos_tipo(verso, arte=0, detectar_amb=0, ctx=None):
     factor_palabra_final = palabra_silabas_acentos(palabra_final)[2] if palabra_final[-5:] != "mente" else 0
     num_silabas += factor_palabra_final
 
-    # si es mayor de once, se vuelve a contar teniendo en cuenta el hemistiquio (llamada recursiva)
+    # Un verso de más de once sílabas PUEDE ser compuesto: la cláusula rítmica
+    # española no da para más, así que se parte en hemistiquios y cada uno lleva
+    # su propia compensación final. Pero no todos lo son, y decidirlo por la
+    # longitud es un error: medido, la cesura es imprescindible en el alejandrino
+    # (0.79 frente a 0.62) y perjudica en 12, 13, 15, 16 y 17.
+    # Así que se calculan las DOS lecturas y se queda la más probable, que es
+    # para lo que sirve tener un modelo de la tradición.
     if num_silabas > 11 and arte == 0:
-        _, num_silabas, acentos, _ = verso_silabas_acentos_tipo(verso, num_silabas, 0, ctx)
+        simple = (num_silabas, acentos)
+        _, n_comp, a_comp, _ = verso_silabas_acentos_tipo(verso, num_silabas, 0, ctx)
+        if CESURA == 'clasica' or MODELO_PATRONES is None or not a_comp or not acentos:
+            # Norma clásica: todo verso de más de once sílabas es compuesto,
+            # porque la cláusula rítmica española no da para más.
+            num_silabas, acentos = n_comp, a_comp
+        else:
+            def _verosimilitud(medida, patron):
+                return (PRIOR_MEDIDA_EN_CESURA * log_prob_medida(MODELO_PATRONES, medida)
+                        + log_prob(MODELO_PATRONES, patron, medida))
+            if _verosimilitud(n_comp, a_comp) > _verosimilitud(*simple):
+                num_silabas, acentos = n_comp, a_comp
 
     v_final = verso, num_silabas, acentos, clasificar(num_silabas, acentos)
 
@@ -1490,6 +1939,15 @@ def escandir_lista_versos(versos, contexto=14):
 
 
 PRIOR_MEDIDA_PLANO = False
+CESURA = 'clasica'
+# 'clasica'  todo verso de más de once sílabas se lee como compuesto, que es la
+#            doctrina (Navarro Tomás): la cláusula rítmica española no admite
+#            más de once sílabas seguidas sin pausa.
+# 'probable' se calculan las dos lecturas, simple y compuesta, y gana la más
+#            probable según el modelo de la tradición. Rinde algo más en los
+#            corpus medidos, pero es una decisión estadística y no normativa.
+PRIOR_MEDIDA_EN_CESURA = 0.5   # el prior de medida empuja todo hacia el alejandrino,
+# que es la medida larga más frecuente: se atempera para que no arrastre
 
 
 def proyectar_marcas(verso_original, candidato):

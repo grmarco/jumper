@@ -41,12 +41,14 @@ def to_vector(acento):
 
 
 def load_adso100():
-    data = json.load(open(os.path.join(CORPORA, 'adso100.json')))
+    with open(os.path.join(CORPORA, 'adso100.json'), encoding='utf-8') as f:
+        data = json.load(f)
     return [(clean_text(d['line_text']), to_vector(d['metrical_pattern'])) for d in data]
 
 
 def load_adso():
-    data = json.load(open(os.path.join(CORPORA, 'adso.json')))
+    with open(os.path.join(CORPORA, 'adso.json'), encoding='utf-8') as f:
+        data = json.load(f)
     return [(clean_text(d['line_text']), to_vector(d['metrical_pattern']))
             for d in data if d.get('manually_checked') is True]
 

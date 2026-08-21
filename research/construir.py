@@ -65,9 +65,12 @@ def main():
 
     # los módulos hermanos pasan a ser secciones del mismo fichero
     nucleo = re.sub(r"try:\n    import (tonicidad_norma as _norma|rasgos as _rasgos|"
-                    r"patrones as _patrones)\nexcept ImportError:\n    _\w+ = None\n",
+                    r"patrones as _patrones|rima as _rima)\nexcept ImportError:\n    _\w+ = None\n",
                     "", nucleo)
-    for prefijo in ('_norma.', '_rasgos.', '_patrones.'):
+    # las guardas de "¿está el módulo?" sobran cuando ya está dentro
+    nucleo = nucleo.replace("    if _rima is None:\n        return '', ''\n", "")
+    nucleo = nucleo.replace("    if _rima is None:\n        return '', []\n", "")
+    for prefijo in ('_norma.', '_rasgos.', '_patrones.', '_rima.'):
         nucleo = nucleo.replace(prefijo, '')
     # las comprobaciones de "¿está el módulo?" sobran cuando ya está dentro
     nucleo = nucleo.replace('_norma is not None', 'True')
@@ -105,6 +108,11 @@ def main():
         "# LA TRADICIÓN MÉTRICA, MEDIDA",
         "# " + "=" * 74,
         cuerpo(os.path.join(AQUI, 'patrones.py')),
+        '',
+        "# " + "=" * 74,
+        "# ANÁLISIS DE RIMA",
+        "# " + "=" * 74,
+        cuerpo(os.path.join(AQUI, 'rima.py')),
         '',
         "# " + "=" * 74,
         "# TABLAS MEDIDAS  (generadas por estimar_pesos.py y patrones.py)",
