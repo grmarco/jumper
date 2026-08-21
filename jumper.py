@@ -713,7 +713,13 @@ def completar_por_forma(jm, esquema, detalles, tipo, medidas):
 
 
 def esquema_de_rima(jm, versos, medidas=None):
-    """Esquema de rima de un poema.
+    """El esquema y el detalle de un poema, como par. Véase analisis_completo."""
+    a = analisis_completo(jm, versos, medidas)
+    return a['esquema'], a['versos']
+
+
+def analisis_completo(jm, versos, medidas=None):
+    """Esquema, forma estrófica y rima verso a verso de un poema.
 
     Agrupa primero por rima consonante y después por asonante; los versos que no
     riman con ninguno quedan como '-'. Las etiquetas van en mayúscula si el verso
@@ -724,7 +730,8 @@ def esquema_de_rima(jm, versos, medidas=None):
             versos (list of str): los versos del poema
             medidas (list of int): sus medidas, sólo informativas
         Returns:
-            tuple: (esquema como cadena, lista de detalles por verso)
+            dict: 'esquema' (cadena), 'forma' (nombre de la forma estrófica
+                reconocida, o None) y 'versos' (la rima de cada verso)
     """
     limpios = [v.strip() for v in versos if v and v.strip()]
     medidas = medidas or []
@@ -781,7 +788,8 @@ def esquema_de_rima(jm, versos, medidas=None):
     if elegida is None:
         romance = detectar_romance(detalles)
         if romance is not None:
-            return ''.join(romance), detalles
+            return {'esquema': ''.join(romance), 'forma': 'romance',
+                    'versos': detalles}
 
     if elegida is None:
         # ninguna forma encaja: se conserva la hipótesis general
@@ -801,7 +809,7 @@ def esquema_de_rima(jm, versos, medidas=None):
         agrupados = sum(len(g['versos']) for g in grupos.values())
         if agrupados and consonantes * 2 < agrupados:
             esquema = [e.lower() for e in esquema]
-    return ''.join(esquema), detalles
+    return {'esquema': ''.join(esquema), 'forma': forma, 'versos': detalles}
 
 # ==========================================================================
 # TABLAS MEDIDAS  (generadas por estimar_pesos.py y patrones.py)
@@ -923,6 +931,28 @@ def rima_del_poema(versos, medidas=None):
             tuple: (esquema como cadena, detalle de la rima de cada verso)
     """
     return esquema_de_rima(_api_rima(), versos, medidas)
+
+
+def analisis_de_rima(versos, medidas=None):
+    """Rima de un poema con la forma estrófica reconocida.
+
+    Igual que rima_del_poema, pero devolviendo también el nombre de la forma
+    —soneto, romance, cuartetos, terceto encadenado, pareados— que el esquema
+    ha resultado ser. La reconoce el propio algoritmo al decidir entre la
+    hipótesis consonante y la asonante, de modo que aquí sólo se saca a la luz.
+
+    Las medidas son opcionales pero convienen: hay formas que no se distinguen
+    sin ellas, porque el romance es octosílabo por definición y el soneto se
+    escribe en arte mayor.
+
+        Args:
+            versos (list of str): los versos del poema
+            medidas (list of int): sus medidas, opcionales
+        Returns:
+            dict: 'esquema' (cadena), 'forma' (nombre o None) y 'versos'
+                (la palabra rimante de cada verso con sus dos rimas)
+    """
+    return analisis_completo(_api_rima(), versos, medidas)
 
 
 def log_odds_licencias(cand, verso):
@@ -2239,6 +2269,10 @@ def silabas_del_verso(verso):
     manual: el arco de sinalefa bajo las vocales que se funden, la diéresis sobre
     la vocal débil, la cesura en su sitio.
 
+    Ojo: escande el verso por sus propios méritos, sin saber en qué poema está.
+    Para dibujar un poema entero está `silabas_del_poema`, que es más fiable
+    porque conoce la medida de sus vecinos.
+
         Args:
             verso (str): el verso tal cual
         Returns:
@@ -2247,7 +2281,37 @@ def silabas_del_verso(verso):
             'sinalefa' cuando une dos palabras, 'sineresis' cuando funde dos
             vocales de una misma, 'dieresis' cuando parte un diptongo, o None.
     """
-    _verso, etiquetado, medida, acentos, ideales, tipo, ratio = escandir_verso(verso)
+    return _dibujar(verso, escandir_verso(verso))
+
+
+def silabas_del_poema(versos):
+    """Escansión dibujable de un poema entero, verso a verso.
+
+    Igual que `silabas_del_verso`, pero escandiendo con `escandir_poema`, que en
+    un poema isométrico impone la medida que el poema declara con su mayoría.
+    Es lo que hace un lector al que ya le han dicho que tiene delante un romance:
+    no vuelve a preguntarse cuántas sílabas tiene cada verso.
+
+    La diferencia no es cosmética. La medida del poema es la que se evalúa
+    contra los corpus anotados, y verso a verso el algoritmo acierta menos.
+
+        Args:
+            versos (list of str): los versos del poema
+        Returns:
+            list of dict: lo mismo que `silabas_del_verso`, uno por verso
+    """
+    limpios = [v.strip().replace('\n', '') for v in versos]
+    limpios = [v for v in limpios if v]
+    return [_dibujar(v, r) for v, r in zip(limpios, escandir_poema(limpios))]
+
+
+def _dibujar(verso, escansion):
+    """Convierte una escansión ya decidida en sílabas dibujables.
+
+    Se separa de quién la decidió —el verso suelto o el poema entero— porque el
+    dibujo es el mismo y la decisión no.
+    """
+    _verso, etiquetado, medida, acentos, ideales, tipo, ratio = escansion
     toks = etiquetado.split(' ')
 
     unidades = []          # (texto, licencia_de_palabra) por palabra real
@@ -2349,6 +2413,28 @@ NOMBRE_FACTOR = {
 }
 
 
+def explicar_factor(factor):
+    """Un factor de contexto dicho en castellano llano.
+
+    Los factores son cadenas internas —'coh|átona+tónica'— y ninguna debe
+    llegar a una pantalla tal cual. La tabla cubre los cerrados; el par
+    vocálico de la diéresis es abierto, hay tantos como diptongos, y se
+    compone aquí.
+
+        Args:
+            factor (str): el factor, como lo devuelve rasgos.py
+        Returns:
+            str: la explicación, sin notación interna
+    """
+    if factor in NOMBRE_FACTOR:
+        return NOMBRE_FACTOR[factor]
+    if factor.startswith('voc|'):
+        return 'sobre el diptongo «%s»' % factor[4:]
+    # un factor nuevo sin explicación: mejor decir el nombre a secas que
+    # enseñar la barra
+    return factor.replace('|', ' ')
+
+
 def alternativas(verso, maximo=6):
     """Las demás lecturas posibles del verso, ordenadas por verosimilitud.
 
@@ -2384,7 +2470,7 @@ def alternativas(verso, maximo=6):
             detalle.append({
                 'tipo': NOMBRE_LICENCIA.get(tipo, tipo),
                 'peso': round(peso, 3),
-                'porque': [NOMBRE_FACTOR.get(f, f) for f in factores],
+                'porque': [explicar_factor(f) for f in factores],
             })
         licencias = PESO_LICENCIAS * sum(d['peso'] for d in detalle)
         salida.append({

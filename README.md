@@ -30,7 +30,32 @@ jumper.escandir_verso(verso)        # un verso suelto, sin contexto
 
 jumper.rima_de('tierra')            # ('erra', 'ea')  consonante y asonante
 jumper.rima_del_poema(versos)       # ('ABBAABBACDCDCD', [...])
+jumper.analisis_de_rima(versos, medidas)
+# {'esquema': 'ABBAABBACDCDCD', 'forma': 'soneto', 'versos': [...]}
 ```
+
+Y, para **mostrar** la escansión en vez de sólo contarla:
+
+```python
+jumper.silabas_del_verso(verso)     # el verso partido en sílabas, para dibujarlo
+jumper.silabas_del_poema(versos)    # lo mismo, con el poema entero delante
+jumper.alternativas(verso)          # las demás lecturas posibles, con su porqué
+```
+
+`silabas_del_verso` devuelve la división que produce la medida —el texto tal
+como lo escribió el autor— y, en cada sílaba, si es tónica y qué licencia la
+afecta: `sinalefa` cuando funde dos palabras, `sineresis` cuando funde dos
+vocales de una misma, `dieresis` cuando parte un diptongo. Trae además la cesura
+y la compensación del hemistiquio, que es una sílaba métrica sin texto que la
+sostenga. `silabas_del_poema` hace lo mismo escandiendo con el poema delante,
+que es la lectura que se evalúa contra los corpus y la que hay que dibujar.
+
+`alternativas` devuelve las lecturas rivales ordenadas por verosimilitud, cada
+una con su puntuación desglosada: el término de tradición —`log P(patrón)`— por
+un lado y el de cada licencia por otro, con el contexto que lo justifica dicho
+en castellano. Sirve para explicar por qué se eligió una lectura y no otra en
+lugar de limitarse a dictarla, y para decir cuándo el margen es tan estrecho que
+el verso es genuinamente ambiguo.
 
 `escandir_texto` decide solo cómo tratar el contexto: si el poema es
 **isométrico** su medida se conoce y se impone —es lo que hace un lector que
@@ -50,7 +75,8 @@ ll/y por yeísmo (opcional, `YEISMO`). El núcleo del diptongo es el que cuenta,
 de modo que *tierra* rima con *guerra*; y en un adverbio en `-mente` la rima la
 manda siempre la terminación, aunque la base lleve tilde.
 
-`rima_del_poema(versos)` da el esquema. Agrupa por consonancia y después por
+`rima_del_poema(versos)` da el esquema, y `analisis_de_rima(versos, medidas)`
+lo mismo con el nombre de la forma estrófica que ha resultado ser. Agrupa por consonancia y después por
 asonancia, reconoce la forma estrófica —soneto, romance, cuartetos, terceto
 encadenado, pareados— y deja que **la forma complete los versos sueltos que
 reclama**: en un soneto ABBA ABBA, un verso que sólo asuena con el grupo B
@@ -171,7 +197,10 @@ python3 -m unittest test_jumper -v
 ```
 
 Cubren el silabeo palabra a palabra, la sinalefa, la expansión de números, los
-casos límite y el determinismo del análisis.
+casos límite, el determinismo del análisis, la escansión dibujable, la rima y la
+forma estrófica. `jumper.py` y `test_jumper.py` se generan los dos desde
+`research/`, y la generación no termina hasta que el fichero recién escrito pasa
+las pruebas.
 
 ## Investigación
 

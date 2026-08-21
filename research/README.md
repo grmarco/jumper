@@ -1,25 +1,81 @@
-# lab/ — banco de pruebas para mejorar Jumper
+# research/ — el banco de pruebas del que sale `jumper.py`
 
-Objetivo: iterar sobre el algoritmo midiendo cada cambio por separado en los tres
-corpus del paper de IEEE Access (ADSO100, ADSO, Carvajal).
+`jumper.py`, en la raíz, es un solo fichero sin dependencias: se descarga y
+funciona. Aquí está de dónde sale. El desarrollo se hace en módulos separados y
+cada cambio se mide, por separado, en los tres corpus del artículo de IEEE
+Access (ADSO100, ADSO, Carvajal).
 
-## Herramientas
+## Cómo se reconstruye
+
+```bash
+python3 research/construir.py jumper.py test_jumper.py
+```
+
+Junta `jumper_v2.py` con sus módulos hermanos, mete las tablas medidas dentro
+como literales, escribe el fichero único y **no termina hasta que ese fichero
+pasa las pruebas**. Escribe también la versión publicable de `test_jumper.py`
+—las mismas pruebas, importando `jumper`, sin la regresión de precisión, que
+necesita los corpus anotados y no se distribuyen.
+
+Esa comprobación no es ceremonia. Pegar módulos en uno solo rompe cosas que en
+el fuente funcionan: dos funciones de módulos distintos que comparten nombre
+pasan a pisarse, y un envoltorio que delegaba en su módulo se llama a sí mismo.
+Ha ocurrido tres veces, siempre con las pruebas del fuente en verde.
+
+## El algoritmo
 
 | fichero | qué hace |
 |---|---|
-| `evalkit.py` | replica el protocolo del notebook del paper sin pandas. `python3 lab/evalkit.py <jumper.py>` |
-| `errores.py` | taxonomía de errores (longitud vs. acentos) con ejemplos |
-| `palabras.py` | atribuye cada acento sobrante/faltante a la palabra responsable |
-| `oraculo.py` | techo de cristal: acierto máximo alcanzable con el generador de candidatos actual |
-| `ab.py`, `ab2.py`, `ab3.py`, `ab4.py`, `perfiles.py`, `ablacion.py` | experimentos A/B con recuento de versos arreglados/rotos |
-| `jumper_v2.py` | variante con las mejoras, cada una tras un flag en `MEJORAS` |
+| `jumper_v2.py` | el escandidor: silabeo, generación de candidatos, desambiguador y API pública |
+| `tonicidad_norma.py` | qué palabras son átonas, y en qué contexto |
+| `rasgos.py` | el contexto de cada licencia métrica, factor a factor |
+| `patrones.py` | el modelo de patrones acentuales, `log P(patrón │ medida)` |
+| `rima.py` | rima consonante y asonante, esquema y forma estrófica |
+| `construir.py` | genera `jumper.py` y `test_jumper.py` |
+| `test_jumper.py` | las pruebas, incluida la regresión de precisión sobre corpus |
 
-## Línea base reproducida
+## Las tablas
+
+| fichero | qué contiene |
+|---|---|
+| `pesos-agrupado-dev.json` | log-odds de P(licencia │ contexto), medidos sobre la partición de desarrollo |
+| `patrones-dev.json` | frecuencia de cada patrón acentual, con sus respaldos por posición |
+
+Las dos se estiman con `estimar_pesos.py` y `patrones.py`, y **sólo sobre la
+partición de desarrollo**: la separación es por autor en ADSO y por obra en
+Carvajal, nunca por verso, para que ningún verso de evaluación haya contribuido
+a los pesos con los que se le juzga.
+
+## La medición
+
+| fichero | qué hace |
+|---|---|
+| `evalkit.py` | replica el protocolo del notebook del artículo, sin pandas |
+| `particiones.py` | la separación desarrollo/evaluación, por autor y por obra |
+| `oraculo2.py`, `techo_total.py` | el techo: acierto máximo alcanzable con los candidatos que se generan |
+| `culpa.py`, `residuo.py`, `diag_b.py` | reparto del error, verso a verso y palabra a palabra |
+| `eval_rima.py`, `eval_rima_adso.py` | la rima, contra Carvajal y contra los sonetos de ADSO |
+| `ab.py`, `aislado.py` | experimentos A/B con recuento de versos arreglados y rotos |
+
+## Lo que se probó y no se quedó
+
+Documentado abajo para que nadie lo reintente: el choque acentual como predictor
+de tonicidad, la categoría gramatical como explicación de las palabras de masa
+alta, la ventana de localidad en la rima, la detección del romance por cobertura
+asonante o por regularidad de la alternancia, el cruce de los factores de
+licencia, y la lista blanca de medidas para la cesura.
+
+## Línea base y estado
 
 ```
-NewJumper/jumper.py   adso100 0.9487   adso 0.9468   carvajal 0.8196
-lab/jumper_v2.py      adso100 0.9516   adso 0.9498   carvajal 0.8200
+                        adso100    adso   carvajal
+artículo (2021)          0.9487  0.9468     0.8196
+hoy                      0.9573  0.9570     0.8253
 ```
+
+En evaluación, sobre las particiones que no se han visto: ADSO 0.9587,
+Carvajal 0.8460. La rima, en Carvajal: 0.712 de esquemas exactos y 0.8355 por
+verso, frente a 0.466 y 0.6090 de Rantanplan; en los 692 sonetos de ADSO, 0.961.
 
 ## Hallazgos medidos
 

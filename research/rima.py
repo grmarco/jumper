@@ -286,7 +286,13 @@ def completar_por_forma(jm, esquema, detalles, tipo, medidas):
 
 
 def esquema_de_rima(jm, versos, medidas=None):
-    """Esquema de rima de un poema.
+    """El esquema y el detalle de un poema, como par. Véase analisis_completo."""
+    a = analisis_completo(jm, versos, medidas)
+    return a['esquema'], a['versos']
+
+
+def analisis_completo(jm, versos, medidas=None):
+    """Esquema, forma estrófica y rima verso a verso de un poema.
 
     Agrupa primero por rima consonante y después por asonante; los versos que no
     riman con ninguno quedan como '-'. Las etiquetas van en mayúscula si el verso
@@ -297,7 +303,8 @@ def esquema_de_rima(jm, versos, medidas=None):
             versos (list of str): los versos del poema
             medidas (list of int): sus medidas, sólo informativas
         Returns:
-            tuple: (esquema como cadena, lista de detalles por verso)
+            dict: 'esquema' (cadena), 'forma' (nombre de la forma estrófica
+                reconocida, o None) y 'versos' (la rima de cada verso)
     """
     limpios = [v.strip() for v in versos if v and v.strip()]
     medidas = medidas or []
@@ -354,7 +361,8 @@ def esquema_de_rima(jm, versos, medidas=None):
     if elegida is None:
         romance = detectar_romance(detalles)
         if romance is not None:
-            return ''.join(romance), detalles
+            return {'esquema': ''.join(romance), 'forma': 'romance',
+                    'versos': detalles}
 
     if elegida is None:
         # ninguna forma encaja: se conserva la hipótesis general
@@ -374,7 +382,7 @@ def esquema_de_rima(jm, versos, medidas=None):
         agrupados = sum(len(g['versos']) for g in grupos.values())
         if agrupados and consonantes * 2 < agrupados:
             esquema = [e.lower() for e in esquema]
-    return ''.join(esquema), detalles
+    return {'esquema': ''.join(esquema), 'forma': forma, 'versos': detalles}
 
 
 if __name__ == '__main__':

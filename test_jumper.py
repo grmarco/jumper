@@ -2,6 +2,9 @@
 """Pruebas de Jumper. Sólo biblioteca estándar.
 
     python3 -m unittest test_jumper -v
+
+GENERADO por construir.py desde el test_jumper.py que tiene al lado — no
+editar a mano: los cambios se hacen allí y se regenera.
 """
 import unittest
 
@@ -345,6 +348,137 @@ class PruebaEsquemaDeRima(unittest.TestCase):
 
     def test_poema_vacio(self):
         self.assertEqual(jm.rima_del_poema([])[0], '')
+
+
+class PruebaEscansionDelPoema(unittest.TestCase):
+    """silabas_del_poema dibuja lo que decide escandir_poema, no otra cosa."""
+
+    ROMANCE = ["Que por mayo era, por mayo,",
+               "cuando hace la calor,",
+               "cuando los trigos encañan",
+               "y están los campos en flor,",
+               "cuando canta la calandria",
+               "y responde el ruiseñor,",
+               "cuando los enamorados",
+               "van a servir al amor,"]
+
+    def test_impone_la_medida_del_poema(self):
+        """Verso a verso dos de estos ocho se escapan; con el poema delante, no.
+
+        Es la razón de que esta función exista: la medida que se evalúa contra
+        los corpus es la del poema, y quien dibuje la escansión debe ver ésa.
+        """
+        self.assertEqual([d['medida'] for d in jm.silabas_del_poema(self.ROMANCE)],
+                         [8] * 8)
+
+    def test_coincide_con_escandir_poema(self):
+        for d, r in zip(jm.silabas_del_poema(self.ROMANCE),
+                        jm.escandir_poema(self.ROMANCE)):
+            self.assertEqual(d['medida'], r[2])
+            self.assertEqual(d['acentos'], r[3])
+
+    def test_salta_las_lineas_en_blanco(self):
+        con_huecos = [self.ROMANCE[0], '', '   ', self.ROMANCE[1]]
+        self.assertEqual(len(jm.silabas_del_poema(con_huecos)), 2)
+
+    def test_poema_vacio(self):
+        self.assertEqual(jm.silabas_del_poema([]), [])
+        self.assertEqual(jm.silabas_del_poema(['', '  ']), [])
+
+
+class PruebaSinNotacionInterna(unittest.TestCase):
+    """Nada de la notación interna del motor debe llegar a una pantalla.
+
+    La virgulilla marca la diéresis, la almohadilla la sinéresis y la barra
+    separa el nombre del factor de su valor. Son cosas nuestras: un filólogo no
+    las reconoce. Ni el texto de las sílabas ni la explicación de las licencias
+    pueden contenerlas.
+    """
+
+    VERSOS = ["ni me viene del cielo esta rüina.",
+              "No fue el primero ardor el que ahora siento,",
+              "Envuelto en seda y nardos, encajes y rubíes,",
+              "de Amor la red y el lazo dulcemente"]
+
+    PROHIBIDOS = ('~', '#', '|')
+
+    def test_silabas(self):
+        for v in self.VERSOS:
+            for s in jm.silabas_del_verso(v)['silabas']:
+                for c in self.PROHIBIDOS:
+                    self.assertNotIn(c, s['texto'], f'{v!r} -> {s["texto"]!r}')
+
+    def test_explicaciones(self):
+        for v in self.VERSOS:
+            for alt in jm.alternativas(v, 6):
+                for lic in alt['licencias']:
+                    for razon in lic['porque']:
+                        for c in self.PROHIBIDOS:
+                            self.assertNotIn(c, razon, f'{v!r} -> {razon!r}')
+
+    def test_factor_desconocido_no_ensena_la_barra(self):
+        self.assertNotIn('|', jm.explicar_factor('inventado|valor'))
+
+
+class PruebaFormaEstrofica(unittest.TestCase):
+    """analisis_de_rima nombra la forma, y no la nombra cuando no la hay."""
+
+    SONETO = ["Un soneto me manda hacer Violante,",
+              "que en mi vida me he visto en tal aprieto;",
+              "catorce versos dicen que es soneto:",
+              "burla burlando van los tres delante.",
+              "Yo pensé que no hallara consonante",
+              "y estoy a la mitad de otro cuarteto;",
+              "mas si me veo en el primer terceto",
+              "no hay cosa en los cuartetos que me espante.",
+              "Por el primer terceto voy entrando",
+              "y parece que entré con pie derecho,",
+              "pues fin con este verso le voy dando.",
+              "Ya estoy en el segundo, y aun sospecho",
+              "que voy los trece versos acabando;",
+              "contad si son catorce, y está hecho."]
+
+    ROMANCE = ["Que por mayo era, por mayo,",
+               "cuando hace la calor,",
+               "cuando los trigos encañan",
+               "y están los campos en flor,",
+               "cuando canta la calandria",
+               "y responde el ruiseñor,",
+               "cuando los enamorados",
+               "van a servir al amor,",
+               "sino yo, triste, cuitado,",
+               "que vivo en esta prisión,",
+               "que ni sé cuándo es de día",
+               "ni cuándo las noches son."]
+
+    def analizar(self, versos):
+        medidas = [jm.escandir_verso(v)[0] for v in versos]
+        return jm.analisis_de_rima(versos, medidas)
+
+    def test_soneto(self):
+        r = self.analizar(self.SONETO)
+        self.assertEqual(r['forma'], 'soneto')
+        self.assertEqual(r['esquema'], 'ABBAABBACDCDCD')
+
+    def test_romance(self):
+        r = self.analizar(self.ROMANCE)
+        self.assertEqual(r['forma'], 'romance')
+        self.assertEqual(r['esquema'], '-a-a-a-a-a-a')
+
+    def test_sin_forma(self):
+        """Cuatro versos sueltos no son ninguna forma del catálogo."""
+        r = self.analizar(["Verde que te quiero verde.",
+                           "Verde viento. Verdes ramas.",
+                           "El barco sobre la mar",
+                           "y el caballo en la montaña."])
+        self.assertIsNone(r['forma'])
+
+    def test_compatible_con_rima_del_poema(self):
+        """La API antigua sigue devolviendo el par, con lo mismo dentro."""
+        esquema, versos = jm.rima_del_poema(self.SONETO)
+        r = jm.analisis_de_rima(self.SONETO)
+        self.assertEqual(esquema, r['esquema'])
+        self.assertEqual(versos, r['versos'])
 
 
 
