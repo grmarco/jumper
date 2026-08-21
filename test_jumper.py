@@ -1,0 +1,486 @@
+# -*- coding: utf-8 -*-
+"""Pruebas de Jumper. Sólo biblioteca estándar.
+
+    python3 -m unittest test_jumper -v
+
+GENERADO por construir.py desde el test_jumper.py que tiene al lado — no
+editar a mano: los cambios se hacen allí y se regenera.
+"""
+import unittest
+
+import jumper as jm
+
+
+class PruebaPalabra(unittest.TestCase):
+    """Cómputo de sílabas, acento y factor final de palabra suelta."""
+
+    # palabra -> (sílabas, sílaba acentuada, factor: 1 aguda, 0 llana, -1 esdrújula)
+    TABLA = {
+        'casa': (2, 1, 0),
+        'pájaro': (3, 1, -1),
+        'camión': (2, 2, 1),
+        'sol': (1, 1, 1),
+        'transporte': (3, 2, 0),
+        # sin tilde manda la regla ortográfica: acabada en -n es llana
+        'camion': (2, 1, 0),
+        # dígrafos: la u de qu/gu es muda y no cuenta
+        'guerra': (2, 1, 0),
+        'quien': (1, 1, 1),
+        'guion': (1, 1, 1),
+        # ...también cuando la vocal siguiente lleva tilde
+        'sanguíneos': (4, 2, -1),
+        'ungüento': (3, 2, 0),
+        # diptongos y hiatos
+        'ruido': (2, 1, 0),
+        'cielo': (2, 1, 0),
+        'poema': (3, 2, 0),
+        'río': (2, 1, 0),
+        'reíd': (2, 2, 1),
+        # h intercalada, que no rompe el hiato
+        'ahora': (3, 2, 0),
+    }
+
+    def test_tabla(self):
+        for palabra, esperado in self.TABLA.items():
+            with self.subTest(palabra=palabra):
+                self.assertEqual(jm.palabra_silabas_acentos(palabra), esperado)
+
+    def test_sin_vocales_no_inventa_acento(self):
+        """Una palabra sin vocales no tiene sílaba tónica: el acento es None,
+        nunca la posición 0, que no existe (las sílabas van desde 1)."""
+        for palabra in ('psst', 'sh', 'crrr'):
+            with self.subTest(palabra=palabra):
+                silabas, acento, _ = jm.palabra_silabas_acentos(palabra)
+                self.assertEqual(silabas, 0)
+                self.assertIsNone(acento)
+
+
+class PruebaSinalefa(unittest.TestCase):
+    """Contactos vocálicos entre palabras."""
+
+    def _hay(self, izq, der):
+        return (jm.termina_por_vocal(izq) and jm.empieza_por_vocal(der)
+                and not jm.yeye(der))
+
+    def test_se_produce(self):
+        for izq, der in [('de', 'amor'), ('la', 'hora'), ('verde', 'honor'),
+                         ('que', 'ahora'), ('tuvo', 'un')]:
+            with self.subTest(par=(izq, der)):
+                self.assertTrue(self._hay(izq, der))
+
+    def test_no_se_produce(self):
+        # la y consonántica y los diptongos crecientes iniciales la bloquean
+        for izq, der in [('de', 'yerro'), ('la', 'hierba'), ('de', 'hueso'),
+                         ('sol', 'amor')]:
+            with self.subTest(par=(izq, der)):
+                self.assertFalse(self._hay(izq, der))
+
+
+class PruebaNumeros(unittest.TestCase):
+    """Cifras y romanos deben leerse como se pronuncian."""
+
+    def test_cifras(self):
+        self.assertEqual(jm.expandir_numeros('3 versos'), 'tres versos')
+        self.assertEqual(jm.expandir_numeros('1492 años'),
+                         'mil cuatrocientos noventa y dos años')
+        self.assertEqual(jm.expandir_numeros('21 rosas'), 'veintiuno rosas')
+
+    def test_romanos(self):
+        self.assertEqual(jm.expandir_numeros('el siglo XVI'), 'el siglo dieciséis')
+        self.assertEqual(jm.expandir_numeros('Felipe II'), 'Felipe segundo')
+
+    def test_falsos_amigos(self):
+        """Palabras españolas que parecen romanos no se tocan."""
+        for verso in ('mi vida', 'di la verdad', 'mil rosas', 'vi la luz'):
+            with self.subTest(verso=verso):
+                self.assertEqual(jm.expandir_numeros(verso), verso)
+
+
+class PruebaCasosLimite(unittest.TestCase):
+    """Entradas degeneradas: nunca deben lanzar excepción."""
+
+    ENTRADAS = ['', '   ', '...', '¿?', '\t', 'a', 'psst',
+                'Verso  con   espacios   dobles', 'TODO EN MAYÚSCULAS',
+                'guion-partido', "d'aquel tiempo", '—']
+
+    def test_escandir_verso_no_revienta(self):
+        for entrada in self.ENTRADAS:
+            with self.subTest(entrada=entrada):
+                r = jm.escandir_verso(entrada)
+                self.assertEqual(len(r), 7)
+                self.assertIsInstance(r[2], int)
+                self.assertIsInstance(r[3], list)
+                # ninguna posición acentual puede ser 0 ni negativa
+                self.assertTrue(all(p >= 1 for p in r[3]), r[3])
+
+    def test_escandir_texto_no_revienta(self):
+        for texto in ['', '\n\n\n', 'un solo verso', 'línea\n\nlínea']:
+            with self.subTest(texto=texto):
+                self.assertIsInstance(jm.escandir_texto(texto), list)
+
+
+class PruebaDeterminismo(unittest.TestCase):
+    """El análisis de un verso no puede depender de lo analizado antes.
+
+    Es la clase de fallo más dañina porque no se ve: el estado que sobrevive
+    entre llamadas hace que el mismo verso dé resultados distintos.
+    """
+
+    A = '¿de qué proceden? ¿Son por ventura'
+    B = 'Cuando la alegre y dulce primavera'
+
+    def test_repetido(self):
+        self.assertEqual(jm.escandir_verso(self.B), jm.escandir_verso(self.B))
+
+    def test_no_arrastra_contexto(self):
+        solo = jm.escandir_verso(self.B)
+        jm.escandir_verso(self.A)
+        despues = jm.escandir_verso(self.B)
+        self.assertEqual(solo, despues)
+
+    def test_verso_suelto_igual_que_en_poema_isometrico(self):
+        """Un verso correcto no debe cambiar por estar en un poema."""
+        poema = jm.escandir_texto('\n'.join([self.B] * 4))
+        self.assertEqual(poema[0][3], jm.escandir_verso(self.B)[3])
+
+
+class PruebaContratoPublico(unittest.TestCase):
+    """Firmas que usan la app de escritorio y el notebook del paper."""
+
+    def test_existen(self):
+        for nombre in ('escandir_texto', 'escandir_lista_versos', 'most_frequent',
+                       'escandir_verso', 'escandir_poema', 'rima_de', 'rima_del_poema'):
+            self.assertTrue(callable(getattr(jm, nombre, None)), nombre)
+
+    def test_forma_de_la_salida(self):
+        fila = jm.escandir_lista_versos(['Cuando la alegre y dulce primavera'])[0]
+        self.assertEqual(len(fila), 7)
+        verso, etiquetado, silabas, acentos, ideales, tipo, ratio = fila
+        self.assertIsInstance(silabas, int)
+        self.assertIsInstance(acentos, list)
+        self.assertIsInstance(tipo, str)
+
+    def test_most_frequent_lista_vacia(self):
+        self.assertEqual(jm.most_frequent([]), {})
+
+
+class PruebaVersosGuia(unittest.TestCase):
+    """Versos con su escansión verificada, uno por fenómeno métrico."""
+
+    CASOS = [
+        # (verso, sílabas, acentos, fenómeno)
+        ('Cuando la alegre y dulce primavera', 11, [4, 6, 10], 'sinalefas'),
+        ('a partir sus riquezas comenzaba,', 11, [3, 6, 10], 'sin licencias'),
+        ('aquella estéril sequedad primera,', 11, [2, 4, 8, 10], 'sinalefa'),
+        ('del verde honor privó a las verdes plantas,', 11, [2, 4, 6, 8, 10],
+         'sinalefa ante h- (verde honor)'),
+        ('Envuelto en seda y nardos, encajes y rubíes,', 14, [2, 4, 6, 9, 13],
+         'alejandrino con cesura'),
+        ('huye el tiempo; esqueleto', 7, [1, 3, 6], 'heptasílabo suelto'),
+    ]
+
+    def test_escandir_verso(self):
+        for verso, silabas, acentos, fenomeno in self.CASOS:
+            with self.subTest(fenomeno=fenomeno):
+                r = jm.escandir_verso(verso)
+                self.assertEqual((r[2], r[3]), (silabas, acentos))
+
+
+class PruebaSalidaLegible(unittest.TestCase):
+    """El verso etiquetado es lo que ve el usuario: debe conservar su texto."""
+
+    def test_conserva_mayusculas_y_puntuacion(self):
+        verso = '¡Oh, bella Clori!, tus pisadas santas'
+        etiquetado = jm.escandir_verso(verso)[1]
+        self.assertIn('Clori', etiquetado)
+        self.assertIn('¡', etiquetado)
+
+
+class PruebaSilabas(unittest.TestCase):
+    """División silábica, la que se dibuja al mostrar la escansión."""
+
+    TABLA = {
+        'primavera': 'pri-ma-ve-ra', 'cuando': 'cuan-do', 'alegre': 'a-le-gre',
+        'tierra': 'tie-rra', 'perro': 'pe-rro', 'muchacho': 'mu-cha-cho',
+        'instante': 'ins-tan-te', 'abstracto': 'abs-trac-to', 'obstruir': 'obs-truir',
+        'poema': 'po-e-ma', 'ahora': 'a-ho-ra', 'guerra': 'gue-rra',
+        'transporte': 'trans-por-te', 'sanguíneos': 'san-guí-ne-os',
+        'rüina': 'rü-i-na', 'almohada': 'al-mo-ha-da', 'aéreo': 'a-é-re-o',
+    }
+
+    def test_division(self):
+        for palabra, esperado in self.TABLA.items():
+            with self.subTest(palabra=palabra):
+                self.assertEqual('-'.join(jm.silabas_de_palabra(palabra)), esperado)
+
+    def test_coherencia_con_el_contador(self):
+        """Dividir y contar no pueden discrepar: es el mismo recorrido."""
+        for palabra in list(self.TABLA) + ['sobrehumana', 'desahucio', 'continuo', 'buey']:
+            with self.subTest(palabra=palabra):
+                self.assertEqual(len(jm.silabas_de_palabra(palabra)),
+                                 jm.palabra_silabas_acentos(palabra)[0])
+
+
+class PruebaEscansionDibujable(unittest.TestCase):
+    """`silabas_del_verso`: lo que hace falta para dibujar la escansión."""
+
+    def _pintar(self, verso):
+        r = jm.silabas_del_verso(verso)
+        return [(s['texto'], tuple(s['licencias'])) for s in r['silabas']], r
+
+    def test_sinalefa(self):
+        silabas, r = self._pintar('Cuando la alegre y dulce primavera')
+        self.assertEqual(r['medida'], 11)
+        self.assertIn(('la a', ('sinalefa',)), silabas)
+        self.assertIn(('gre y', ('sinalefa',)), silabas)
+
+    def test_dieresis_se_escribe_sobre_la_debil(self):
+        self.assertEqual(jm._aplicar_dieresis('ru~ido'), 'rüido')
+        self.assertEqual(jm._aplicar_dieresis('vi~uda'), 'vïuda')
+
+    def test_sin_marcas_internas(self):
+        """Ni virgulilla ni almohadilla asoman jamás al texto mostrado."""
+        for verso in ('No fue el primero ardor el que ahora siento,',
+                      'ni me viene del cielo esta rüina.',
+                      'perdone el tiempo, lisonjee la Parca'):
+            with self.subTest(verso=verso):
+                texto = ' '.join(s['texto'] for s in jm.silabas_del_verso(verso)['silabas'])
+                self.assertNotIn('~', texto)
+                self.assertNotIn('#', texto)
+
+    def test_conserva_el_texto_del_autor(self):
+        r = jm.silabas_del_verso('¡Oh, bella Clori!, tus pisadas santas')
+        texto = ''.join(s['texto'] for s in r['silabas']).replace(' ', '')
+        self.assertEqual(texto, '¡Oh,bellaClori!,tuspisadassantas')
+
+    def test_cesura_en_verso_compuesto(self):
+        r = jm.silabas_del_verso('Envuelto en seda y nardos, encajes y rubíes,')
+        self.assertEqual(r['medida'], 14)
+        self.assertEqual(r['cesura'], 7)
+
+    def test_verso_vacio(self):
+        self.assertEqual(jm.silabas_del_verso('')['silabas'], [])
+
+
+class PruebaAlternativas(unittest.TestCase):
+    """Las lecturas rivales y por qué se descartaron."""
+
+    def test_devuelve_la_elegida_primero(self):
+        alts = jm.alternativas('la habla entre ventosas y entre ayuda,')
+        self.assertTrue(alts)
+        self.assertTrue(alts[0]['elegida'])
+
+    def test_desglose_de_la_puntuacion(self):
+        for a in jm.alternativas('Cuando la alegre y dulce primavera'):
+            with self.subTest(acentos=a['acentos']):
+                suma = a['patron'] + sum(d['peso'] for d in a['licencias'])
+                self.assertAlmostEqual(a['puntuacion'], suma, places=2)
+
+    def test_las_licencias_se_explican_en_castellano(self):
+        alts = jm.alternativas('la habla entre ventosas y entre ayuda,')
+        for a in alts:
+            for d in a['licencias']:
+                self.assertTrue(all(isinstance(x, str) and ' ' in x for x in d['porque']),
+                                d['porque'])
+
+
+class PruebaRima(unittest.TestCase):
+    """Rima consonante y asonante de la palabra."""
+
+    # (palabra A, palabra B, ¿consuenan?, ¿asuenan?)
+    PARES = [
+        ('tierra', 'guerra', True, True),      # el núcleo del diptongo es la e
+        ('tierra', 'bella', False, True),      # sólo asonancia e-a
+        ('dónde', 'esconde', True, True),      # la tilde no forma parte de la rima
+        ('batallas', 'rayas', True, True),     # yeísmo: ll e y son el mismo fonema
+        ('sollozo', 'pozo', True, True),
+        ('pájaro', 'bárbaro', False, True),    # asonancia esdrújula á-o
+        ('rey', 'ley', True, True),
+        ('vida', 'herida', True, True),        # la h es muda
+        ('amor', 'flor', True, True),
+        ('cielo', 'suelo', True, True),
+        ('bella', 'sevilla', False, False),
+    ]
+
+    def test_pares(self):
+        for a, b, cons, aso in self.PARES:
+            with self.subTest(par=(a, b)):
+                ra, rb = jm.rima_de(a), jm.rima_de(b)
+                self.assertEqual(ra[0] == rb[0], cons, f'consonante {ra} {rb}')
+                self.assertEqual(ra[1] == rb[1], aso, f'asonante {ra} {rb}')
+
+    def test_adverbios_en_mente(self):
+        """La rima la manda la terminación, aunque la base lleve tilde."""
+        for palabra in ('fácilmente', 'dulcemente', 'rápidamente'):
+            with self.subTest(palabra=palabra):
+                self.assertEqual(jm.rima_de(palabra), ('ente', 'ee'))
+
+    def test_palabra_sin_rima(self):
+        for entrada in ('', '   ', '...', 'psst'):
+            with self.subTest(entrada=entrada):
+                self.assertEqual(len(jm.rima_de(entrada)), 2)
+
+
+class PruebaEsquemaDeRima(unittest.TestCase):
+    """Esquema de rima del poema."""
+
+    CUARTETO = ['Cuando la alegre y dulce primavera',
+                'a partir sus riquezas comenzaba,',
+                'y de los verdes campos desterraba',
+                'aquella estéril sequedad primera,']
+
+    ROMANCE = ['Que por mayo era por mayo',
+               'cuando hace la calor,',
+               'cuando los trigos encañan',
+               'y están los campos en flor,',
+               'cuando canta la calandria',
+               'y responde el ruiseñor,',
+               'cuando los enamorados',
+               'van a servir al amor,']
+
+    def test_cuarteto_abba(self):
+        self.assertEqual(jm.rima_del_poema(self.CUARTETO)[0], 'ABBA')
+
+    def test_romance(self):
+        """Pares con una sola asonancia, impares libres, y en minúscula."""
+        esquema = jm.rima_del_poema(self.ROMANCE)[0]
+        self.assertEqual(esquema, '-a-a-a-a')
+
+    def test_poema_vacio(self):
+        self.assertEqual(jm.rima_del_poema([])[0], '')
+
+
+class PruebaEscansionDelPoema(unittest.TestCase):
+    """silabas_del_poema dibuja lo que decide escandir_poema, no otra cosa."""
+
+    ROMANCE = ["Que por mayo era, por mayo,",
+               "cuando hace la calor,",
+               "cuando los trigos encañan",
+               "y están los campos en flor,",
+               "cuando canta la calandria",
+               "y responde el ruiseñor,",
+               "cuando los enamorados",
+               "van a servir al amor,"]
+
+    def test_impone_la_medida_del_poema(self):
+        """Verso a verso dos de estos ocho se escapan; con el poema delante, no.
+
+        Es la razón de que esta función exista: la medida que se evalúa contra
+        los corpus es la del poema, y quien dibuje la escansión debe ver ésa.
+        """
+        self.assertEqual([d['medida'] for d in jm.silabas_del_poema(self.ROMANCE)],
+                         [8] * 8)
+
+    def test_coincide_con_escandir_poema(self):
+        for d, r in zip(jm.silabas_del_poema(self.ROMANCE),
+                        jm.escandir_poema(self.ROMANCE)):
+            self.assertEqual(d['medida'], r[2])
+            self.assertEqual(d['acentos'], r[3])
+
+    def test_salta_las_lineas_en_blanco(self):
+        con_huecos = [self.ROMANCE[0], '', '   ', self.ROMANCE[1]]
+        self.assertEqual(len(jm.silabas_del_poema(con_huecos)), 2)
+
+    def test_poema_vacio(self):
+        self.assertEqual(jm.silabas_del_poema([]), [])
+        self.assertEqual(jm.silabas_del_poema(['', '  ']), [])
+
+
+class PruebaSinNotacionInterna(unittest.TestCase):
+    """Nada de la notación interna del motor debe llegar a una pantalla.
+
+    La virgulilla marca la diéresis, la almohadilla la sinéresis y la barra
+    separa el nombre del factor de su valor. Son cosas nuestras: un filólogo no
+    las reconoce. Ni el texto de las sílabas ni la explicación de las licencias
+    pueden contenerlas.
+    """
+
+    VERSOS = ["ni me viene del cielo esta rüina.",
+              "No fue el primero ardor el que ahora siento,",
+              "Envuelto en seda y nardos, encajes y rubíes,",
+              "de Amor la red y el lazo dulcemente"]
+
+    PROHIBIDOS = ('~', '#', '|')
+
+    def test_silabas(self):
+        for v in self.VERSOS:
+            for s in jm.silabas_del_verso(v)['silabas']:
+                for c in self.PROHIBIDOS:
+                    self.assertNotIn(c, s['texto'], f'{v!r} -> {s["texto"]!r}')
+
+    def test_explicaciones(self):
+        for v in self.VERSOS:
+            for alt in jm.alternativas(v, 6):
+                for lic in alt['licencias']:
+                    for razon in lic['porque']:
+                        for c in self.PROHIBIDOS:
+                            self.assertNotIn(c, razon, f'{v!r} -> {razon!r}')
+
+    def test_factor_desconocido_no_ensena_la_barra(self):
+        self.assertNotIn('|', jm.explicar_factor('inventado|valor'))
+
+
+class PruebaFormaEstrofica(unittest.TestCase):
+    """analisis_de_rima nombra la forma, y no la nombra cuando no la hay."""
+
+    SONETO = ["Un soneto me manda hacer Violante,",
+              "que en mi vida me he visto en tal aprieto;",
+              "catorce versos dicen que es soneto:",
+              "burla burlando van los tres delante.",
+              "Yo pensé que no hallara consonante",
+              "y estoy a la mitad de otro cuarteto;",
+              "mas si me veo en el primer terceto",
+              "no hay cosa en los cuartetos que me espante.",
+              "Por el primer terceto voy entrando",
+              "y parece que entré con pie derecho,",
+              "pues fin con este verso le voy dando.",
+              "Ya estoy en el segundo, y aun sospecho",
+              "que voy los trece versos acabando;",
+              "contad si son catorce, y está hecho."]
+
+    ROMANCE = ["Que por mayo era, por mayo,",
+               "cuando hace la calor,",
+               "cuando los trigos encañan",
+               "y están los campos en flor,",
+               "cuando canta la calandria",
+               "y responde el ruiseñor,",
+               "cuando los enamorados",
+               "van a servir al amor,",
+               "sino yo, triste, cuitado,",
+               "que vivo en esta prisión,",
+               "que ni sé cuándo es de día",
+               "ni cuándo las noches son."]
+
+    def analizar(self, versos):
+        medidas = [jm.escandir_verso(v)[0] for v in versos]
+        return jm.analisis_de_rima(versos, medidas)
+
+    def test_soneto(self):
+        r = self.analizar(self.SONETO)
+        self.assertEqual(r['forma'], 'soneto')
+        self.assertEqual(r['esquema'], 'ABBAABBACDCDCD')
+
+    def test_romance(self):
+        r = self.analizar(self.ROMANCE)
+        self.assertEqual(r['forma'], 'romance')
+        self.assertEqual(r['esquema'], '-a-a-a-a-a-a')
+
+    def test_sin_forma(self):
+        """Cuatro versos sueltos no son ninguna forma del catálogo."""
+        r = self.analizar(["Verde que te quiero verde.",
+                           "Verde viento. Verdes ramas.",
+                           "El barco sobre la mar",
+                           "y el caballo en la montaña."])
+        self.assertIsNone(r['forma'])
+
+    def test_compatible_con_rima_del_poema(self):
+        """La API antigua sigue devolviendo el par, con lo mismo dentro."""
+        esquema, versos = jm.rima_del_poema(self.SONETO)
+        r = jm.analisis_de_rima(self.SONETO)
+        self.assertEqual(esquema, r['esquema'])
+        self.assertEqual(versos, r['versos'])
+
+
+
+if __name__ == '__main__':
+    unittest.main(verbosity=2)
