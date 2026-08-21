@@ -350,6 +350,56 @@ class PruebaEsquemaDeRima(unittest.TestCase):
         self.assertEqual(jm.rima_del_poema([])[0], '')
 
 
+class PruebaUnionesDeSilaba(unittest.TestCase):
+    """Dónde se funden las vocales dentro de una sílaba.
+
+    Marcar la fusión sobre la sílaba entera no señala nada: una sílaba fundida
+    puede ser ancha —'que aho' son seis letras— y la marca acaba estirada sobre
+    todo. Hace falta el punto exacto, y es el motor quien lo sabe.
+    """
+
+    def uniones(self, verso):
+        return [(s['texto'], s['uniones']) for s in jm.silabas_del_verso(verso)['silabas']
+                if s['uniones']]
+
+    def test_sinalefa_marca_el_espacio(self):
+        """La unión cae en el espacio que separaba las dos palabras."""
+        for texto, uniones in self.uniones('Cuando la alegre y dulce primavera'):
+            for u in uniones:
+                self.assertEqual(texto[u], ' ', f'{texto!r} en {u}')
+
+    def test_sinalefa_y_sineresis_a_la_vez(self):
+        """'que ahora' funde entre palabras y dentro de la segunda."""
+        uniones = dict(self.uniones('No fue el primero ardor el que ahora siento,'))
+        self.assertEqual(uniones['que aho'], [3, 5])
+        self.assertEqual('que aho'[3], ' ')      # la sinalefa
+        self.assertEqual('que aho'[5], 'h')      # la sinéresis, entre la a y el ho
+
+    def test_siempre_dentro_del_texto(self):
+        versos = ['Cuando la alegre y dulce primavera',
+                  'No fue el primero ardor el que ahora siento,',
+                  'Envuelto en seda y nardos, encajes y rubíes,',
+                  'de Amor la red y el lazo dulcemente',
+                  'sobrehumana virtud, prohibido intento']
+        for v in versos:
+            for s in jm.silabas_del_verso(v)['silabas']:
+                for u in s['uniones']:
+                    self.assertTrue(0 < u < len(s['texto']),
+                                    f'{v!r}: {s["texto"]!r} unión fuera en {u}')
+
+    def test_sin_licencia_no_hay_uniones(self):
+        for s in jm.silabas_del_verso('el perro come pan')['silabas']:
+            self.assertEqual(s['uniones'], [])
+
+    def test_una_union_por_fusion(self):
+        """Tantas uniones como licencias de fusión lleve la sílaba."""
+        for v in ['Cuando la alegre y dulce primavera',
+                  'No fue el primero ardor el que ahora siento,']:
+            for s in jm.silabas_del_verso(v)['silabas']:
+                fusiones = sum(1 for l in s['licencias'] if l in ('sinalefa', 'sineresis'))
+                self.assertEqual(len(s['uniones']), fusiones, f'{v!r}: {s["texto"]!r}')
+
+
 class PruebaEscansionDelPoema(unittest.TestCase):
     """silabas_del_poema dibuja lo que decide escandir_poema, no otra cosa."""
 
