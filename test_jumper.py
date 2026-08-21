@@ -193,6 +193,94 @@ class PruebaSalidaLegible(unittest.TestCase):
         self.assertIn('¡', etiquetado)
 
 
+class PruebaSilabas(unittest.TestCase):
+    """División silábica, la que se dibuja al mostrar la escansión."""
+
+    TABLA = {
+        'primavera': 'pri-ma-ve-ra', 'cuando': 'cuan-do', 'alegre': 'a-le-gre',
+        'tierra': 'tie-rra', 'perro': 'pe-rro', 'muchacho': 'mu-cha-cho',
+        'instante': 'ins-tan-te', 'abstracto': 'abs-trac-to', 'obstruir': 'obs-truir',
+        'poema': 'po-e-ma', 'ahora': 'a-ho-ra', 'guerra': 'gue-rra',
+        'transporte': 'trans-por-te', 'sanguíneos': 'san-guí-ne-os',
+        'rüina': 'rü-i-na', 'almohada': 'al-mo-ha-da', 'aéreo': 'a-é-re-o',
+    }
+
+    def test_division(self):
+        for palabra, esperado in self.TABLA.items():
+            with self.subTest(palabra=palabra):
+                self.assertEqual('-'.join(jm.silabas_de_palabra(palabra)), esperado)
+
+    def test_coherencia_con_el_contador(self):
+        """Dividir y contar no pueden discrepar: es el mismo recorrido."""
+        for palabra in list(self.TABLA) + ['sobrehumana', 'desahucio', 'continuo', 'buey']:
+            with self.subTest(palabra=palabra):
+                self.assertEqual(len(jm.silabas_de_palabra(palabra)),
+                                 jm.palabra_silabas_acentos(palabra)[0])
+
+
+class PruebaEscansionDibujable(unittest.TestCase):
+    """`silabas_del_verso`: lo que hace falta para dibujar la escansión."""
+
+    def _pintar(self, verso):
+        r = jm.silabas_del_verso(verso)
+        return [(s['texto'], tuple(s['licencias'])) for s in r['silabas']], r
+
+    def test_sinalefa(self):
+        silabas, r = self._pintar('Cuando la alegre y dulce primavera')
+        self.assertEqual(r['medida'], 11)
+        self.assertIn(('la a', ('sinalefa',)), silabas)
+        self.assertIn(('gre y', ('sinalefa',)), silabas)
+
+    def test_dieresis_se_escribe_sobre_la_debil(self):
+        self.assertEqual(jm._aplicar_dieresis('ru~ido'), 'rüido')
+        self.assertEqual(jm._aplicar_dieresis('vi~uda'), 'vïuda')
+
+    def test_sin_marcas_internas(self):
+        """Ni virgulilla ni almohadilla asoman jamás al texto mostrado."""
+        for verso in ('No fue el primero ardor el que ahora siento,',
+                      'ni me viene del cielo esta rüina.',
+                      'perdone el tiempo, lisonjee la Parca'):
+            with self.subTest(verso=verso):
+                texto = ' '.join(s['texto'] for s in jm.silabas_del_verso(verso)['silabas'])
+                self.assertNotIn('~', texto)
+                self.assertNotIn('#', texto)
+
+    def test_conserva_el_texto_del_autor(self):
+        r = jm.silabas_del_verso('¡Oh, bella Clori!, tus pisadas santas')
+        texto = ''.join(s['texto'] for s in r['silabas']).replace(' ', '')
+        self.assertEqual(texto, '¡Oh,bellaClori!,tuspisadassantas')
+
+    def test_cesura_en_verso_compuesto(self):
+        r = jm.silabas_del_verso('Envuelto en seda y nardos, encajes y rubíes,')
+        self.assertEqual(r['medida'], 14)
+        self.assertEqual(r['cesura'], 7)
+
+    def test_verso_vacio(self):
+        self.assertEqual(jm.silabas_del_verso('')['silabas'], [])
+
+
+class PruebaAlternativas(unittest.TestCase):
+    """Las lecturas rivales y por qué se descartaron."""
+
+    def test_devuelve_la_elegida_primero(self):
+        alts = jm.alternativas('la habla entre ventosas y entre ayuda,')
+        self.assertTrue(alts)
+        self.assertTrue(alts[0]['elegida'])
+
+    def test_desglose_de_la_puntuacion(self):
+        for a in jm.alternativas('Cuando la alegre y dulce primavera'):
+            with self.subTest(acentos=a['acentos']):
+                suma = a['patron'] + sum(d['peso'] for d in a['licencias'])
+                self.assertAlmostEqual(a['puntuacion'], suma, places=2)
+
+    def test_las_licencias_se_explican_en_castellano(self):
+        alts = jm.alternativas('la habla entre ventosas y entre ayuda,')
+        for a in alts:
+            for d in a['licencias']:
+                self.assertTrue(all(isinstance(x, str) and ' ' in x for x in d['porque']),
+                                d['porque'])
+
+
 class PruebaRima(unittest.TestCase):
     """Rima consonante y asonante de la palabra."""
 

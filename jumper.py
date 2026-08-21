@@ -1337,6 +1337,105 @@ def palabra_silabas_acentos(palabra):
     return num_silabas, acento, factor_final
 
 
+DIGRAFOS = ('ch', 'll', 'rr')
+# grupos de consonantes que no se separan: oclusiva o f + l/r
+INSEPARABLES = ('pr', 'br', 'tr', 'dr', 'cr', 'gr', 'fr',
+                'pl', 'bl', 'cl', 'gl', 'fl')
+
+
+def nucleos_de_palabra(palabra):
+    """Índices de las vocales que son núcleo de sílaba.
+
+    Se deriva del MISMO recorrido que usa `palabra_silabas_acentos` para contar,
+    de modo que el número de núcleos y el número de sílabas no pueden discrepar.
+
+        Args:
+            palabra (str): palabra ya normalizada
+        Returns:
+            list of int: posiciones, sobre la palabra normalizada, de cada núcleo
+    """
+    p = normalizar_qu_gu(palabra)
+    p = _H_INTERVOCALICA.sub('', p)
+    nucleos, num = [], 0
+    for i, c in enumerate(p):
+        if c not in vocales:
+            continue
+        num += 1
+        if i and p[i - 1] + c in diptongos and p[i - 1] not in dieresis and num > 1:
+            num -= 1
+            # en un diptongo el núcleo es la vocal fuerte, o la segunda si ambas
+            # son débiles: en *tierra* manda la e, no la i
+            if nucleos and (c in 'aeoáéó' or p[nucleos[-1]] not in 'aeoáéó'):
+                nucleos[-1] = i
+            continue
+        nucleos.append(i)
+    return nucleos
+
+
+def silabas_de_palabra(palabra):
+    """Divide la palabra en sílabas.
+
+    Reparte las consonantes entre núcleo y núcleo por las reglas de siempre: una
+    consonante pasa a la sílaba siguiente; dos se separan salvo que formen
+    dígrafo (ch, ll, rr) o grupo inseparable (oclusiva o f más l o r); de tres,
+    la primera se queda y las otras pasan si forman grupo.
+
+        Args:
+            palabra (str): palabra ya normalizada
+        Returns:
+            list of str: las sílabas, que concatenadas dan la palabra
+    """
+    if not palabra:
+        return []
+    nucleos = nucleos_de_palabra(palabra)
+    if len(nucleos) <= 1:
+        return [palabra]
+    # los índices son sobre la forma normalizada; se trasladan a la original
+    # comparando letra a letra, que es lo único que cambia son supresiones
+    mapa = _mapa_a_original(palabra)
+    cortes = []
+    for a, b in zip(nucleos, nucleos[1:]):
+        norm = _H_INTERVOCALICA.sub('', normalizar_qu_gu(palabra))
+        # sólo se reparten CONSONANTES: la otra vocal de un diptongo pertenece
+        # al mismo núcleo y no entra en el reparto
+        entre = [j for j in range(a + 1, b) if norm[j] not in vocales]
+        if not entre:
+            # hiato: el corte va entre las dos vocales
+            corte = b
+        else:
+            # la regla general: a la sílaba siguiente pasa la última consonante,
+            # o las dos últimas si forman dígrafo o grupo inseparable
+            ultimas = norm[entre[-2]:entre[-1] + 1] if len(entre) >= 2 else ''
+            corte = entre[-2] if (ultimas in DIGRAFOS or ultimas in INSEPARABLES) else entre[-1]
+        corte = mapa.get(corte, corte)
+        # la h es muda pero se escribe, y es ataque: viaja con su sílaba
+        while corte > 0 and palabra[corte - 1] == 'h':
+            corte -= 1
+        cortes.append(corte)
+    silabas, previo = [], 0
+    for c in cortes:
+        silabas.append(palabra[previo:c])
+        previo = c
+    silabas.append(palabra[previo:])
+    return [s for s in silabas if s]
+
+
+def _mapa_a_original(palabra):
+    """Índice normalizado -> índice en la palabra original.
+
+    `normalizar_qu_gu` suprime la vocal muda de los dígrafos y la h intervocálica;
+    para dividir sobre el texto real hay que deshacer ese desplazamiento.
+    """
+    norm = _H_INTERVOCALICA.sub('', normalizar_qu_gu(palabra))
+    mapa, j = {}, 0
+    for i, c in enumerate(palabra):
+        if j < len(norm) and norm[j] == c:
+            mapa[j] = i
+            j += 1
+    mapa[len(norm)] = len(palabra)
+    return mapa
+
+
 '''
 SUBMODULO DE AMBIGUEDADES: FUNCIONES PARA LA COMPARACION DE VECTORES DE ACENTOS
 '''
@@ -2064,6 +2163,245 @@ def escandir_poema(versos, contexto=14):
     if len(most_frequent(base)) == 1:
         return escandir_lista_versos(limpios, contexto)
     return [escandir_verso(v) for v in limpios]
+
+
+DEBILES = 'iu'
+CON_DIERESIS = {'i': 'ï', 'u': 'ü', 'í': 'ï', 'ú': 'ü',
+                'a': 'ä', 'e': 'ë', 'o': 'ö'}
+
+
+def _aplicar_dieresis(token):
+    """Convierte la marca interna `~` en la diéresis ortográfica de verdad.
+
+    `ru~ido` pasa a `rüido`, que es como se escribe y como lo divide el
+    silabeador. La diéresis recae sobre la vocal débil del diptongo, que es la
+    convención; si las dos son fuertes, sobre la primera.
+    """
+    j = token.find('~')
+    if j < 0:
+        return token
+    limpio = token[:j] + token[j + 1:]
+    izq, der = limpio[j - 1:j], limpio[j:j + 1]
+    # la diéresis recae sobre la vocal DÉBIL, que es la que dejaría de ser
+    # semivocal al deshacerse el diptongo: rüido, vïuda, süave. Si las dos son
+    # débiles, sobre la primera, que es la que hace de semivocal.
+    if izq.lower() in DEBILES:
+        pos, vocal = j - 1, izq
+    elif der.lower() in DEBILES:
+        pos, vocal = j, der
+    else:
+        pos, vocal = j - 1, izq
+    if not vocal:
+        return limpio
+    marcada = CON_DIERESIS.get(vocal.lower(), vocal)
+    if vocal.isupper():
+        marcada = marcada.upper()
+    return limpio[:pos] + marcada + limpio[pos + 1:]
+
+
+def _silabas_con_puntuacion(token):
+    """Divide un token conservando mayúsculas y puntuación.
+
+    `silabas_de_palabra` trabaja sobre la forma normalizada; aquí se traslada esa
+    división al texto tal cual lo escribió el autor, repartiendo los signos con
+    la sílaba a la que van pegados.
+    """
+    limpio = quitar_puntuacion(token).lower()
+    if not limpio:
+        return [token]
+    trozos = silabas_de_palabra(limpio)
+    salida, resto, i = [], token, 0
+    for k, tr in enumerate(trozos):
+        n = len(tr)
+        letras, corte = 0, 0
+        for corte, c in enumerate(resto):
+            if letras == n and c not in puntos:
+                break
+            if c not in puntos:
+                letras += 1
+        else:
+            corte = len(resto)
+        if k == len(trozos) - 1:
+            corte = len(resto)
+        salida.append(resto[:corte])
+        resto = resto[corte:]
+    if resto:
+        salida[-1] += resto
+    return [x for x in salida if x]
+
+
+def silabas_del_verso(verso):
+    """Escansión del verso sílaba a sílaba, para poder mostrarla.
+
+    Devuelve la división real del verso —la que produce la medida— con el texto
+    tal cual lo escribió el autor y, en cada sílaba, qué licencia métrica la
+    afecta. Es lo que hace falta para dibujar la escansión como se dibuja en un
+    manual: el arco de sinalefa bajo las vocales que se funden, la diéresis sobre
+    la vocal débil, la cesura en su sitio.
+
+        Args:
+            verso (str): el verso tal cual
+        Returns:
+            dict: con `silabas` (lista), `medida`, `acentos`, `tipo` y `cesura`.
+            Cada sílaba trae `texto`, `n`, `tonica` y `licencia`, que vale
+            'sinalefa' cuando une dos palabras, 'sineresis' cuando funde dos
+            vocales de una misma, 'dieresis' cuando parte un diptongo, o None.
+    """
+    _verso, etiquetado, medida, acentos, ideales, tipo, ratio = escandir_verso(verso)
+    toks = etiquetado.split(' ')
+
+    unidades = []          # (texto, licencia_de_palabra) por palabra real
+    dialefa_tras = set()
+    for t in toks:
+        if not t:
+            if unidades:
+                dialefa_tras.add(len(unidades) - 1)
+            continue
+        # la posición de la marca dice QUÉ dos sílabas funde la sinéresis
+        corte_sineresis = t.find('#')
+        dieresis = '~' in t
+        limpio = _aplicar_dieresis(t).replace('#', '')
+        unidades.append((limpio, corte_sineresis, dieresis))
+
+    silabas = []
+    for i, (palabra, corte_sineresis, dieresis) in enumerate(unidades):
+        trozos = _silabas_con_puntuacion(palabra)
+        marca_en = None
+        if corte_sineresis >= 0 and len(trozos) >= 2:
+            # la sinéresis funde en una las dos sílabas que la marca separa
+            acumulado = 0
+            for k, tr in enumerate(trozos):
+                acumulado += len(tr)
+                if acumulado >= corte_sineresis:
+                    break
+            if k + 1 < len(trozos):
+                trozos = trozos[:k] + [trozos[k] + trozos[k + 1]] + trozos[k + 2:]
+                marca_en = k
+        for k, tr in enumerate(trozos):
+            lic = ['sineresis'] if k == marca_en else []
+            if dieresis and any(c in 'ïüäëö' for c in tr):
+                lic.append('dieresis')
+            silabas.append({'texto': tr, 'palabra': i, 'licencias': lic})
+        # sinalefa con la siguiente, salvo que haya dialefa o sea la última
+        if i < len(unidades) - 1 and i not in dialefa_tras:
+            silabas[-1]['une_con_siguiente'] = True
+
+    # las sinalefas funden la última sílaba de una palabra con la primera de la
+    # siguiente: se comprueba que efectivamente haya contacto vocálico
+    fundidas = []
+    for s in silabas:
+        # la bandera se consulta pero NO se retira aquí: la sílaba que no se
+        # funde con la anterior sigue siendo candidata a fundirse con la que
+        # viene, y quitársela al apilarla rompía toda la cadena de sinalefas
+        previa = fundidas[-1] if fundidas else None
+        # en minúsculas: las pruebas fonológicas comparan contra listas de
+        # vocales minúsculas, y una mayúscula inicial hacía fallar la sinalefa
+        # justo donde más se nota, ante nombre propio (de Amor, que Aníbal)
+        izquierda = quitar_puntuacion(previa['texto']).lower() if previa else ''
+        derecha = quitar_puntuacion(s['texto']).lower()
+        if previa and previa.get('une_con_siguiente') and izquierda and derecha and \
+                termina_por_vocal(izquierda) and empieza_por_vocal(derecha) and \
+                not yeye(derecha):
+            previa['texto'] += ' ' + s['texto']
+            previa['licencias'] = previa['licencias'] + ['sinalefa'] + s['licencias']
+            previa['une_con_siguiente'] = s.get('une_con_siguiente', False)
+        else:
+            fundidas.append(s)
+
+    for n, s in enumerate(fundidas, 1):
+        s['n'] = n
+        s['tonica'] = n in acentos
+        s.pop('palabra', None)
+        s.pop('une_con_siguiente', None)
+
+    cesura = math.ceil(medida / 2) if medida > 11 else None
+    # La medida no es el número de sílabas del texto: al final del verso se
+    # suma una si acaba en aguda y se resta una si acaba en esdrújula, y en los
+    # versos compuestos el hemistiquio lleva su propia compensación, que es una
+    # sílaba métrica sin texto que la sostenga. Se declara para que quien dibuje
+    # la escansión sepa que ahí falta un hueco y no crea que se ha perdido algo.
+    ultima = quitar_puntuacion(verso.lower()).strip().split(' ')[-1] if verso.strip() else ''
+    ajuste = palabra_silabas_acentos(ultima)[2] if ultima else 0
+    return {'verso': verso, 'silabas': fundidas, 'medida': medida,
+            'silabas_reales': len(fundidas), 'acentos': acentos,
+            'tipo': tipo, 'cesura': cesura,
+            'ajuste_final': ajuste,
+            'compensacion_cesura': medida - len(fundidas) - ajuste}
+
+
+NOMBRE_LICENCIA = {'dialefa': 'dialefa', 'dieresis': 'diéresis', 'sineresis': 'sinéresis'}
+NOMBRE_FACTOR = {
+    'fon|iguales': 'las dos vocales son la misma',
+    'fon|triple': 'concurren tres o más vocales',
+    'fon|tonica': 'una de las vocales es tónica',
+    'fon|distintas': 'vocales distintas y átonas',
+    'pausa|sí': 'hay pausa de puntuación',
+    'pausa|no': 'sin pausa',
+    'coh|átona+átona': 'entre dos palabras átonas',
+    'coh|átona+tónica': 'palabra átona ante palabra plena',
+    'coh|tónica+átona': 'palabra plena ante átona',
+    'coh|tónica+tónica': 'entre dos palabras plenas',
+    'pos|inicio': 'al principio de la palabra',
+    'pos|medio': 'en medio de la palabra',
+    'pos|final': 'al final de la palabra',
+    'final|sí': 'en la última palabra del verso',
+    'final|no': 'dentro del verso',
+}
+
+
+def alternativas(verso, maximo=6):
+    """Las demás lecturas posibles del verso, ordenadas por verosimilitud.
+
+    El desambiguador puntúa cada candidato como log P(patrón) más la suma de los
+    log-odds de sus licencias. Aquí se devuelve esa cuenta desglosada, para poder
+    explicar por qué se eligió una lectura y no otra en lugar de limitarse a
+    dictarla.
+
+        Args:
+            verso (str): el verso tal cual
+            maximo (int): cuántas lecturas devolver
+        Returns:
+            list of dict: cada una con `medida`, `acentos`, `tipo`, `puntuacion`,
+            `patron` (el término de tradición), `licencias` (cada una con su
+            contexto explicado y su peso) y `elegida`.
+    """
+    texto = expandir_numeros(verso)
+    ctx = contexto_verso(texto)
+    elegido = escandir_verso(verso)
+    salida = []
+    for cand, n_lic in generar_candidatos(texto, 0):
+        _v, silabas, acentos, clas = verso_silabas_acentos_tipo(cand, 0, 0, ctx)
+        if not acentos:
+            continue
+        patron = (log_prob_medida(MODELO_PATRONES, silabas)
+                  + log_prob(MODELO_PATRONES, acentos, silabas)) \
+            if MODELO_PATRONES is not None else 0.0
+        detalle = []
+        for tipo, factores in licencias_del_candidato(_api(), cand, texto):
+            base = PESOS.get(tipo + '|BASE', 0.0)
+            peso = base + ENCOGE_FACTORES * sum(
+                PESOS.get(tipo + '|' + f, base) - base for f in factores)
+            detalle.append({
+                'tipo': NOMBRE_LICENCIA.get(tipo, tipo),
+                'peso': round(peso, 3),
+                'porque': [NOMBRE_FACTOR.get(f, f) for f in factores],
+            })
+        licencias = PESO_LICENCIAS * sum(d['peso'] for d in detalle)
+        salida.append({
+            'medida': silabas, 'acentos': acentos, 'tipo': clas[0],
+            'patron': round(patron, 3), 'licencias': detalle,
+            'puntuacion': round(patron + licencias, 3),
+            'elegida': acentos == elegido[3] and silabas == elegido[2],
+        })
+    salida.sort(key=lambda x: -x['puntuacion'])
+    vistas, unicas = set(), []
+    for a in salida:
+        clave = (a['medida'], tuple(a['acentos']))
+        if clave in vistas:
+            continue
+        vistas.add(clave)
+        unicas.append(a)
+    return unicas[:maximo]
 
 
 def escandir_texto(texto):
