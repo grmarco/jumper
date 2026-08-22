@@ -353,6 +353,57 @@ class PruebaEsquemaDeRima(unittest.TestCase):
         self.assertEqual(jm.rima_del_poema([])[0], '')
 
 
+class PruebaPosicionMetrica(unittest.TestCase):
+    """Los acentos vienen en posiciones métricas, no en sílabas escritas.
+
+    Con compensación de hemistiquio las dos numeraciones se separan, y aplicar
+    los acentos sobre la sílaba escrita los corría de sitio: en «blandiera el
+    brazo de Hércules, o el brazo de Sansón» marcaba *o el* y *San* —dos
+    átonas— en vez de *brazo* y *Sansón*.
+    """
+
+    VERSO = 'blandiera el brazo de Hércules, o el brazo de Sansón.'
+
+    def test_la_ultima_tonica_es_la_aguda_final(self):
+        """Sansón es aguda: la tónica es la última sílaba escrita del verso."""
+        d = jm.silabas_del_verso(self.VERSO)
+        self.assertTrue(d['silabas'][-1]['tonica'],
+                        f"{d['silabas'][-1]['texto']!r} debería ser tónica")
+        self.assertFalse(d['silabas'][-2]['tonica'])
+
+    def test_las_tonicas_son_las_que_son(self):
+        d = jm.silabas_del_verso(self.VERSO)
+        self.assertEqual([s['texto'] for s in d['silabas'] if s['tonica']],
+                         ['die', 'bra', 'de Hér', 'bra', 'són.'])
+
+    def test_la_silaba_descontada_no_tiene_posicion(self):
+        """El hemistiquio esdrújulo descuenta su última sílaba escrita."""
+        d = jm.silabas_del_verso(self.VERSO)
+        descontada = d['silabas'][d['cesura'] - 1]
+        self.assertIsNone(descontada['metrica'])
+        self.assertEqual(descontada['texto'], 'les,')
+
+    def test_sin_compensacion_coinciden(self):
+        """Sin compensación, sílaba escrita y posición métrica son la misma."""
+        for verso in ['Cuando la alegre y dulce primavera',
+                      'Envuelto en seda y nardos, encajes y rubíes,']:
+            with self.subTest(verso=verso):
+                for s in jm.silabas_del_verso(verso)['silabas']:
+                    self.assertEqual(s['metrica'], s['n'])
+
+    def test_cada_acento_cae_en_una_silaba(self):
+        for verso in ['Cuando la alegre y dulce primavera',
+                      'blandiera el brazo de Hércules, o el brazo de Sansón.',
+                      'Promete, oh muerte, esa tardanza a un rico;',
+                      'bajaba entre los álamos su curso detenido']:
+            with self.subTest(verso=verso):
+                d = jm.silabas_del_verso(verso)
+                metricas = {s['metrica'] for s in d['silabas']}
+                self.assertTrue(set(d['acentos']) <= metricas,
+                                f"{verso!r}: acentos huérfanos "
+                                f"{sorted(set(d['acentos']) - metricas)}")
+
+
 class PruebaCesuraDibujable(unittest.TestCase):
     """Dónde se dibuja la cesura.
 
