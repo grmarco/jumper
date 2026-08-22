@@ -353,6 +353,85 @@ class PruebaEsquemaDeRima(unittest.TestCase):
         self.assertEqual(jm.rima_del_poema([])[0], '')
 
 
+class PruebaCesuraDibujable(unittest.TestCase):
+    """Dónde se dibuja la cesura.
+
+    La cesura es una pausa: no puede caer dentro de una palabra. Y su sitio no
+    es la mitad de la medida, porque el hemistiquio lleva su propio ajuste
+    final: si acaba en esdrújula, tiene una sílaba escrita más que su medida.
+    """
+
+    # verso -> sílaba tras la cual va la cesura
+    TABLA = {
+        # 'Hércules' es esdrújula: el hemistiquio mide 7 con 8 sílabas escritas.
+        # La mitad de la medida caía entre 'Hér-cu' y 'les', partiendo la palabra
+        'blandiera el brazo de Hércules, o el brazo de Sansón.': 8,
+        # 'álamos', lo mismo
+        'bajaba entre los álamos su curso detenido': 8,
+        # hemistiquio llano: aquí sí coinciden medida y sílabas escritas
+        'Envuelto en seda y nardos, encajes y rubíes,': 7,
+        'la tarde, como un río de música y de olvido,': 7,
+    }
+
+    def test_posicion(self):
+        for verso, donde in self.TABLA.items():
+            with self.subTest(verso=verso):
+                self.assertEqual(jm.silabas_del_verso(verso)['cesura'], donde)
+
+    def test_nunca_parte_una_palabra(self):
+        """La sílaba anterior a la cesura tiene que cerrar una palabra.
+
+        Se comprueba que su texto sea el final de alguna palabra del verso: si
+        la cesura cayera dentro de «Hér-cu-les», la sílaba anterior sería 'cu',
+        que no termina ninguna palabra.
+        """
+        for verso in self.TABLA:
+            with self.subTest(verso=verso):
+                d = jm.silabas_del_verso(verso)
+                antes = jm.quitar_puntuacion(
+                    d['silabas'][d['cesura'] - 1]['texto']).strip().lower()
+                palabras = jm.quitar_puntuacion(verso).lower().split()
+                self.assertTrue(any(p.endswith(antes) for p in palabras),
+                                f'{verso!r}: la cesura deja {antes!r}, '
+                                'que no cierra ninguna palabra')
+
+    def test_la_sinalefa_no_cruza_la_cesura(self):
+        """El hemistiquio no se funde con lo que viene detrás.
+
+        Es lo que hace el cómputo de la medida, y el dibujo tiene que hacer lo
+        mismo: en 'Promete, oh muerte, esa tardanza a un rico' la sinalefa
+        'muerte esa' cruzaría la pausa, y al aplicarla el verso salía con una
+        sílaba escrita menos de las que mide.
+        """
+        for verso in list(self.TABLA) + ['Promete, oh muerte, esa tardanza a un rico;']:
+            with self.subTest(verso=verso):
+                d = jm.silabas_del_verso(verso)
+                ultima = d['silabas'][d['cesura'] - 1]
+                self.assertNotIn('sinalefa', ultima['licencias'],
+                                 f'{verso!r}: la sinalefa cruza la cesura en '
+                                 f'{ultima["texto"]!r}')
+
+    def test_el_dibujo_cuadra_con_la_medida(self):
+        """Sílabas escritas + ajuste final + compensación = medida.
+
+        Si el dibujo funde de más, sobra compensación que no corresponde a
+        ninguna pausa real.
+        """
+        for verso in ['Promete, oh muerte, esa tardanza a un rico;',
+                      'Envuelto en seda y nardos, encajes y rubíes,',
+                      'Cuando la alegre y dulce primavera']:
+            with self.subTest(verso=verso):
+                d = jm.silabas_del_verso(verso)
+                self.assertEqual(
+                    len(d['silabas']) + d['ajuste_final'] + d['compensacion_cesura'],
+                    d['medida'], verso)
+
+    def test_arte_menor_sin_cesura(self):
+        for verso in ['Que por mayo era, por mayo,', 'cuando hace la calor,',
+                      'Cuando la alegre y dulce primavera']:
+            self.assertIsNone(jm.silabas_del_verso(verso)['cesura'], verso)
+
+
 class PruebaUnionesDeSilaba(unittest.TestCase):
     """Dónde se funden las vocales dentro de una sílaba.
 
