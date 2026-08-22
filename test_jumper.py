@@ -350,6 +350,64 @@ class PruebaEsquemaDeRima(unittest.TestCase):
         self.assertEqual(jm.rima_del_poema([])[0], '')
 
 
+class PruebaFidelidadDelTexto(unittest.TestCase):
+    """El dibujo tiene que decir lo que el poeta escribió.
+
+    El token de un candidato no sirve para dibujar: en el paso de verso
+    compuesto llega sin puntuación ni mayúsculas, y la sinéresis le ha borrado
+    la vocal que absorbe. Enseñaba «campón» donde Darío escribió «campeón».
+    """
+
+    SONETO = ["Es algo formidable que vio la vieja raza:",
+              "robusto tronco de árbol al hombro de un campeón",
+              "salvaje y aguerrido cuya fornida maza",
+              "blandiera el brazo de Hércules, o el brazo de Sansón.",
+              "Por casco sus cabellos, su pecho por coraza,",
+              "pudiera tal guerrero, de Arauco en la región,",
+              "lancero de los bosques, Nemrod que todo caza,",
+              "desjarretar un toro, o estrangular un león.",
+              "Anduvo, anduvo, anduvo. Le vio la luz del día,",
+              "le vio la tarde pálida, le vio la noche fría,",
+              "y siempre el tronco de árbol a cuestas del titán.",
+              "El Toqui, el Toqui, clama la conmovida casta.",
+              "Anduvo, anduvo, anduvo. La aurora dijo: Basta,",
+              "e irguióse la alta frente del gran Caupolicán."]
+
+    # la diéresis sí cambia el texto a propósito: *ruido* se escribe *rüido*
+    SIN_DIERESIS = str.maketrans('ïüäëö', 'iuaeo')
+
+    def reconstruido(self, dibujo):
+        return ''.join(s['texto'] for s in dibujo['silabas']).replace(' ', '')
+
+    def test_el_poema_entero_se_reproduce(self):
+        for verso, d in zip(self.SONETO, jm.silabas_del_poema(self.SONETO)):
+            with self.subTest(verso=verso):
+                self.assertEqual(
+                    self.reconstruido(d).translate(self.SIN_DIERESIS),
+                    verso.replace(' ', '').translate(self.SIN_DIERESIS))
+
+    def test_la_sineresis_no_se_come_una_vocal(self):
+        """campeón se funde en cam-peón, no se convierte en campón."""
+        d = dict(zip(self.SONETO, jm.silabas_del_poema(self.SONETO)))[self.SONETO[1]]
+        textos = [s['texto'] for s in d['silabas']]
+        self.assertIn('peón', textos)
+        self.assertNotIn('pón', textos)
+
+    def test_la_puntuacion_sobrevive(self):
+        d = dict(zip(self.SONETO, jm.silabas_del_poema(self.SONETO)))[self.SONETO[7]]
+        self.assertIn('ro,', [s['texto'] for s in d['silabas']])
+
+    def test_verso_suelto_tambien(self):
+        for verso in ['¡Oh, bella Clori! ¿Dónde vas?',
+                      'No fue el primero ardor el que ahora siento,',
+                      'Envuelto en seda y nardos, encajes y rubíes,']:
+            with self.subTest(verso=verso):
+                d = jm.silabas_del_verso(verso)
+                self.assertEqual(
+                    self.reconstruido(d).translate(self.SIN_DIERESIS),
+                    verso.replace(' ', '').translate(self.SIN_DIERESIS))
+
+
 class PruebaPosicionMetrica(unittest.TestCase):
     """Los acentos vienen en posiciones métricas, no en sílabas escritas.
 
